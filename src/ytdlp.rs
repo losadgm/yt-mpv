@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -1883,9 +1883,10 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        // Grupo entero (el ayudante tiene hijos propios: yt-dlp y famlia);
-        // `reap` retiene el zombi para fijar el pgid durante el barrido.
-        let _ = crate::proc::reap(self.group, &mut self.child, true);
+        // Mata el grupo ANTES de esperar (un ayudante inactivo no moriría
+        // solo). Al cerrar los descriptores del grupo, los lectores de stdout
+        // reciben EOF y sus hilos terminan solos.
+        let _ = crate::proc::kill_and_reap(self.group, &mut self.child);
     }
 }
 
@@ -1972,11 +1973,15 @@ fn spawn_worker(bin: &Path) -> Option<Worker> {
 }
 
 /// Retira el ayudante residente en la salida normal: nada más lo cosecha y,
-/// sin este paso, el barrido usaría toda la gracia de espera.
+/// sin este paso, el barrido usaría toda la gracia de espera. El guarda del
+/// WORKER se suelta ANTES de dejar caer al Worker (su Drop mata el grupo).
 pub fn close_worker() {
-    if let Ok(mut slot) = WORKER.try_lock() {
-        *slot = None;
-    }
+    let worker = match WORKER.try_lock() {
+        Ok(mut g) => g.take(),
+        Err(TryLockError::Poisoned(e)) => e.into_inner().take(),
+        Err(TryLockError::WouldBlock) => None, // ocupado: el barrido final lo cubre
+    };
+    drop(worker);
 }
 
 #[derive(Deserialize)]
@@ -2394,7 +2399,11 @@ pub struct DownloadProcess {
 
 impl DownloadProcess {
     pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
+        // Idempotente: evita apilar hilos de escalamiento en cancelaciones
+        // repetidas (cada uno viviría 3 s).
+        if self.cancelled.swap(true, Ordering::SeqCst) {
+            return;
+        }
         // TERM al grupo; si algo lo ignora (ffmpeg aferrado), KILL al cabo de
         // unos segundos. `signal` no hace nada si el grupo ya se cosechó.
         if crate::proc::signal(self.group, libc::SIGTERM) {
@@ -2513,8 +2522,10 @@ pub fn spawn_download(
 
     let cancelled2 = cancelled.clone();
     std::thread::spawn(move || {
-        // Espera reteniendo el pgid (zombi WNOWAIT) hasta barrer el grupo.
-        let status = crate::proc::reap(group, &mut child, cancelled2.load(Ordering::SeqCst));
+        // Espera reteniendo el pgid (zombi WNOWAIT) hasta barrer el grupo. El
+        // predicado se lee bajo el cerrojo del registro: una cancelación
+        // lleguada durante la espera no se pierde.
+        let status = crate::proc::reap(group, &mut child, || cancelled2.load(Ordering::SeqCst));
         let _ = t_out.join();
         let _ = t_err.join();
         if cancelled2.load(Ordering::SeqCst) {

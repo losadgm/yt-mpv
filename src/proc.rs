@@ -9,6 +9,9 @@
 //! También cierra la ventana de pgid reciclado: `signal()` no actúa si la
 //! entrada ya se cosechó, y `reap` mantiene el zombi (WNOWAIT) hasta retirar
 //! la entrada, fijando el pgid mientras se mata al resto del grupo.
+//!
+//! Invariante de bloqueo: todo `killpg` corre CON el cerrojo tomado, de modo
+//! que ninguna retirada de entrada pueda colarse entre la consulta y la señal.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -42,26 +45,43 @@ pub struct GroupId(u64);
 
 /// Inscribe un grupo recién creado. El hijo DEBE haberse lanzado con
 /// `process_group(0)` (el pgid coincide con su pid). Si la app ya está
-/// cerrándose, el grupo recibe SIGKILL al momento.
+/// cerrándose, el grupo recibe SIGKILL al momento (el líder sin cosechar fija
+/// el pgid, así que un KILL concurrente duplicado es inocuo).
 pub fn register(pgid: i32) -> GroupId {
     let mut r = reg();
     let id = r.next;
     r.next += 1;
     r.live.insert(id, pgid);
     let closing = r.closing;
-    drop(r);
     if closing {
         killpg(pgid, libc::SIGKILL);
     }
+    drop(r);
     GroupId(id)
 }
 
-/// Señaliza el grupo; no-op si ya se cosechó (cierra la ventana de pgid ajeno).
+/// Señaliza el grupo CON el cerrojo tomado; no-op si ya se cosechó.
 pub fn signal(id: GroupId, sig: i32) -> bool {
-    let pgid = reg().live.get(&id.0).copied();
-    match pgid {
+    let r = reg();
+    match r.live.get(&id.0).copied() {
         Some(p) => killpg(p, sig),
         None => false,
+    }
+}
+
+/// `waitid` sin cosechar: el zombi retiene al líder (y el pgid) hasta llamar
+/// a `child.wait()`. Reintenta en EINTR. Devuelve `false` si falla por otra
+/// razón (p. ej. ECHILD): entonces el pgid ya NO está garantizado por el zombi.
+fn wait_exited_nowait(pid: u32) -> bool {
+    loop {
+        let mut si: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let rc = unsafe { libc::waitid(libc::P_PID, pid, &mut si, libc::WEXITED | libc::WNOWAIT) };
+        if rc == 0 {
+            return true;
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return false;
+        }
     }
 }
 
@@ -69,27 +89,22 @@ pub fn signal(id: GroupId, sig: i32) -> bool {
 ///
 /// Sustituye a `child.wait()`: `waitid(WNOWAIT)` deja el zombi —que fija el
 /// pgid—, retira la entrada matando a los supervivientes si procede, y solo
-/// entonces cosecha. `kill_rest` suele ser «hubo cancelación».
-pub fn reap(id: GroupId, child: &mut Child, kill_rest: bool) -> io::Result<ExitStatus> {
-    loop {
-        let mut si: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        let rc = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                child.id(),
-                &mut si,
-                libc::WEXITED | libc::WNOWAIT,
-            )
-        };
-        if rc == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-            break;
-        }
-    }
+/// entonces cosecha. El predicado `kill_rest` se lee BAJO EL CERROJO, después
+/// de que el líder haya muerto: una cancelación lleguada durante la espera no
+/// se pierde.
+///
+/// Si `waitid` falla (p. ej. ECHILD) el pgid no queda fijado por el zombi: se
+/// retira la entrada sin `killpg` y se cosecha tal cual.
+pub fn reap(
+    id: GroupId,
+    child: &mut Child,
+    kill_rest: impl FnOnce() -> bool,
+) -> io::Result<ExitStatus> {
+    let pinned = wait_exited_nowait(child.id());
     {
         let mut r = reg();
-        let closing = r.closing;
         if let Some(p) = r.live.remove(&id.0) {
-            if kill_rest || closing {
+            if pinned && (r.closing || kill_rest()) {
                 killpg(p, libc::SIGKILL);
             }
         }
@@ -97,7 +112,22 @@ pub fn reap(id: GroupId, child: &mut Child, kill_rest: bool) -> io::Result<ExitS
     child.wait()
 }
 
-/// Salida normal: TERM a todos los grupos, espera breve, luego KILL.
+/// Para dueños que descartan un hijo POSIBLEMENTE VIVO: mata primero el grupo
+/// y cosecha después. NUNCA espera antes de matar (un ayudante inactivo no
+/// moriría solo y colgaría la salida).
+pub fn kill_and_reap(id: GroupId, child: &mut Child) -> io::Result<ExitStatus> {
+    {
+        let mut r = reg();
+        if let Some(p) = r.live.remove(&id.0) {
+            // El hijo aún sin cosechar fija el pgid.
+            killpg(p, libc::SIGKILL);
+        }
+    }
+    child.wait()
+}
+
+/// Salida normal: TERM a todos los grupos, espera breve, luego KILL (ambos con
+/// el cerrojo tomado; la sona espera suelta el cerrojo en cada vuelta).
 pub fn sweep(grace: Duration) {
     {
         let mut r = reg();
@@ -110,18 +140,30 @@ pub fn sweep(grace: Duration) {
     while Instant::now() < end && !reg().live.is_empty() {
         std::thread::sleep(Duration::from_millis(10));
     }
-    for &p in reg().live.values() {
+    let r = reg();
+    for &p in r.live.values() {
         killpg(p, libc::SIGKILL);
     }
 }
 
-/// Gancho de pánico: nunca se bloquea, KILL inmediato.
+/// Gancho de pánico: nunca se bloquea, KILL inmediato. Reintenta brevemente si
+/// el cerrojo está en disputa (10 × 2 ms); a lo sumo pierde el barrido.
 pub fn emergency_sweep() {
-    let mut r = match REG.try_lock() {
-        Ok(g) => g,
-        Err(TryLockError::Poisoned(e)) => e.into_inner(),
-        Err(TryLockError::WouldBlock) => return,
-    };
+    let mut r = None;
+    for _ in 0..10 {
+        match REG.try_lock() {
+            Ok(g) => {
+                r = Some(g);
+                break;
+            }
+            Err(TryLockError::Poisoned(e)) => {
+                r = Some(e.into_inner());
+                break;
+            }
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(2)),
+        }
+    }
+    let Some(mut r) = r else { return };
     r.closing = true;
     for &p in r.live.values() {
         killpg(p, libc::SIGKILL);
@@ -144,12 +186,21 @@ mod tests {
     }
 
     #[test]
+    fn kill_and_reap_con_hijo_vivo_devuelve_en_segundos() {
+        // Defecto B de la revisión: matar ANTES de esperar no puede colgar.
+        let inicio = Instant::now();
+        let (mut child, group) = sleepy(60);
+        kill_and_reap(group, &mut child).expect("kill_and_reap");
+        assert!(inicio.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
     fn signal_y_reap_cierran_el_grupo() {
         let (mut child, group) = sleepy(60);
         assert!(signal(group, libc::SIGTERM));
-        let status = reap(group, &mut child, true).expect("reap");
+        let status = reap(group, &mut child, || true).expect("reap");
         assert!(!status.success()); // murió por señal, no terminó solo
-        // Entrada retirada: señalizar de nuevo no toca nada (pgid ya libre).
+                                    // Entrada retirada: señalizar de nuevo no toca nada (pgid ya libre).
         assert!(!signal(group, libc::SIGTERM));
         // Pero registrar de nuevo un grupo con otro pgid sigue funcionando.
         let (_c2, g2) = sleepy(60);
@@ -163,7 +214,7 @@ mod tests {
         let (mut c1, g1) = sleepy(60);
         let (_c2, g2) = sleepy(60);
         assert!(signal(g1, libc::SIGTERM));
-        let _ = reap(g1, &mut c1, false);
+        let _ = reap(g1, &mut c1, || false);
         std::thread::sleep(Duration::from_millis(100));
         let vivo = {
             let r = reg();
@@ -172,4 +223,3 @@ mod tests {
         assert!(vivo);
     }
 }
-

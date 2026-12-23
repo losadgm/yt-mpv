@@ -3289,8 +3289,8 @@ fn main() {
         ));
     }));
     if let Err(e) = run() {
-        report_fatal(&e.to_string());
         proc::emergency_sweep();
+        report_fatal(&e.to_string());
         std::process::exit(1);
     }
 }
