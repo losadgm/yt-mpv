@@ -2059,8 +2059,11 @@ fn worker_command(bin: &Path) -> Command {
 /// Cierra el yt-dlp residente (al cambiar algo que lo configura, como la
 /// protección contra bloqueos): la siguiente petición arranca otro.
 pub fn restart_worker() {
-    let slot = crate::source_rt::primary().slot(crate::source_rt::SourceId::Primary);
-    std::thread::spawn(move || drop(slot.try_take_if(|_, _| true)));
+    // Relevo de ESTA fuente: no toca el cierre global (de un solo sentido).
+    let rt = crate::source_rt::primary();
+    std::thread::spawn(move || {
+        rt.retire_all();
+    });
 }
 
 fn spawn_worker(bin: &Path, jar: Option<&Path>) -> Option<Worker> {
@@ -2119,9 +2122,9 @@ fn spawn_worker(bin: &Path, jar: Option<&Path>) -> Option<Worker> {
 /// sin este paso, el barrido usaría toda la gracia de espera. El guarda del
 /// WORKER se suelta ANTES de dejar caer al Worker (su Drop mata el grupo).
 pub fn close_worker() {
-    // Ocupado = en uso: el barrido de salida lo cubre (nunca bloquear aquí).
+    // Exit: cierre de un solo sentido; ocupado = en uso, lo cubre el registro
+    // de procesos del barrido de salida (aquí nunca se bloquea).
     let _ = crate::source_rt::primary().close_all();
-    crate::source_rt::primary().set_closing(false);
 }
 
 #[derive(Deserialize)]

@@ -21,6 +21,7 @@
 
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use crate::source_rt::SourceId;
 
@@ -48,6 +49,15 @@ fn table(id: SourceId) -> &'static [Artifact] {
             legacy: Some("youtube-cookies.txt"),
         }],
     }
+}
+
+/// Un cerrojo por fuente: adopción, escritura y cierre no se pisan.
+static LOCKS: [Mutex<()>; crate::source_rt::N] = [const { Mutex::new(()) }; crate::source_rt::N];
+
+fn cerrojo(id: SourceId) -> std::sync::MutexGuard<'static, ()> {
+    LOCKS[id as usize]
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
 }
 
 fn row(id: SourceId, kind: Kind) -> Option<&'static Artifact> {
@@ -78,20 +88,18 @@ fn path_in(base: &Path, id: SourceId, kind: Kind) -> PathBuf {
     if new.exists() {
         return new;
     }
-    match a.legacy {
-        Some(l) => {
-            let old = base.join(l);
-            if old.exists() {
-                return old;
-            }
+    if let Some(l) = a.legacy {
+        let old = base.join(l);
+        if old.exists() {
+            return old;
         }
-        None => {}
     }
     new
 }
 
 /// Lee el artefacto (readopta el legado si es más reciente).
 pub(crate) fn read(id: SourceId, kind: Kind) -> Option<String> {
+    let _g = cerrojo(id);
     read_in(&crate::util::app_config_dir(), id, kind)
 }
 
@@ -110,7 +118,14 @@ fn read_in(base: &Path, id: SourceId, kind: Kind) -> Option<String> {
         };
         if adoptar {
             let text = std::fs::read_to_string(&old).ok()?;
-            let _ = write_in(base, id, kind, &text);
+            if write_in(base, id, kind, &text).is_ok() {
+                // Sin esto, un legado con fecha futura se readoptaría siempre.
+                if let Ok(t) = old.metadata().and_then(|m| m.modified()) {
+                    if let Ok(f) = std::fs::File::options().write(true).open(&new) {
+                        let _ = f.set_times(std::fs::FileTimes::new().set_modified(t));
+                    }
+                }
+            }
         }
     }
     std::fs::read_to_string(&new).ok()
@@ -118,6 +133,7 @@ fn read_in(base: &Path, id: SourceId, kind: Kind) -> Option<String> {
 
 /// Escribe el jar validando filas. Devuelve el error de la primera causa.
 pub(crate) fn write(id: SourceId, kind: Kind, text: &str) -> std::io::Result<()> {
+    let _g = cerrojo(id);
     write_in(&crate::util::app_config_dir(), id, kind, text)
 }
 
@@ -150,7 +166,10 @@ fn write_in(base: &Path, id: SourceId, kind: Kind, text: &str) -> std::io::Resul
 
 /// Cierra la sesión de la fuente: jar vacío, legado fuera y ayudante retirado.
 pub(crate) fn sign_out(id: SourceId) -> std::io::Result<()> {
-    sign_out_in(&crate::util::app_config_dir(), id)?;
+    {
+        let _g = cerrojo(id);
+        sign_out_in(&crate::util::app_config_dir(), id)?;
+    }
     crate::ytdlp::restart_worker();
     Ok(())
 }
@@ -278,6 +297,48 @@ mod tests {
         let nuevo = dir_of(&base, id()).join("cookies.txt");
         assert_eq!(std::fs::read_to_string(&nuevo).unwrap(), "");
         assert!(!base.join("youtube-cookies.txt").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cierre_y_lectura_no_se_pisan() {
+        use std::sync::Arc;
+        let base = base_tmp();
+        std::fs::write(base.join("youtube-cookies.txt"), JAR).unwrap();
+        // Adopción y cierre a la vez: el resultado debe ser coherente (jar
+        // vacío o con las cookies del legado, nunca un estado a medias), y el
+        // legado debe desaparecer si el cierre gana la última escritura.
+        let b2 = Arc::new(base.clone());
+        let h = std::thread::spawn(move || {
+            let _ = read_in(&b2, id(), Kind::CookieJar);
+        });
+        sign_out_in(&base, id()).unwrap();
+        h.join().unwrap();
+        let nuevo = dir_of(&base, id()).join("cookies.txt");
+        let contenido = std::fs::read_to_string(&nuevo).unwrap();
+        assert!(
+            contenido.is_empty() || contenido.contains("SID"),
+            "estado a medias: {contenido:?}"
+        );
+        use std::os::unix::fs::PermissionsExt;
+        let mode = nuevo.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn legado_con_fecha_futura_no_se_readopta_en_bucle() {
+        let base = base_tmp();
+        let viejo = base.join("youtube-cookies.txt");
+        std::fs::write(&viejo, JAR).unwrap();
+        let futuro = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+        let f = std::fs::File::options().write(true).open(&viejo).unwrap();
+        f.set_times(std::fs::FileTimes::new().set_modified(futuro))
+            .unwrap();
+        let _ = read_in(&base, id(), Kind::CookieJar).unwrap();
+        let nuevo = dir_of(&base, id()).join("cookies.txt");
+        let m = nuevo.metadata().unwrap().modified().unwrap();
+        assert!(m >= futuro, "el nuevo no alcanzó la fecha del legado");
         let _ = std::fs::remove_dir_all(&base);
     }
 

@@ -25,7 +25,7 @@
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, Once, OnceLock, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -71,6 +71,8 @@ pub(crate) enum Cycle<R> {
 pub(crate) enum RtError {
     /// La aplicación está cerrando: no se arranca nada nuevo.
     Closing,
+    /// La fuente relevó el ayudante mientras se arrancaba: el nuevo sobra.
+    Retired,
     /// No se pudo arrancar (p. ej. el binario no está disponible).
     Unavailable,
 }
@@ -79,18 +81,27 @@ pub(crate) enum RtError {
 pub(crate) type Clock = Box<dyn Fn() -> Instant + Send + Sync>;
 
 struct SlotState<W> {
-    worker: Option<W>,
+    worker: Option<(u64, W)>,
     last_use: Instant,
 }
 
 /// Hueco de proceso residente. El cerrojo no se expone: se usa `with`.
+///
+/// La retirada por relevo es por ÉPOCA, no por el cierre global: cada
+/// trabajador guarda el sello con el que se arrancó y cualquier subida de
+/// época lo invalida en la comprobación de entrada, en la de después del
+/// arranque y en la de restauración. Así `close_worker`/`restart_worker`
+/// retiran SÓLO su fuente sin tocar `closing` (que es de un solo sentido y
+/// pertenece a la salida del programa).
 pub(crate) struct Slot<W> {
+    epoch: AtomicU64,
     state: Mutex<SlotState<W>>,
 }
 
 impl<W: Reapable> Default for Slot<W> {
     fn default() -> Self {
         Self {
+            epoch: AtomicU64::new(0),
             state: Mutex::new(SlotState {
                 worker: None,
                 last_use: Instant::now(),
@@ -114,23 +125,28 @@ impl<W: Reapable> Slot<W> {
         spawn: impl FnOnce(Option<&std::path::Path>) -> Result<W, RtError>,
         f: impl for<'a> FnOnce(&'a mut W) -> Cycle<R>,
     ) -> Result<R, RtError> {
-        let existente = {
+        let (existente, sello) = {
             let mut st = lock(&self.state);
             if closing.load(Ordering::SeqCst) {
                 return Err(RtError::Closing);
             }
             st.last_use = now;
-            if st.worker.as_ref().is_some_and(|w| w.jar_path() != jar) {
+            let sello = self.epoch.load(Ordering::Acquire);
+            let vigente = match st.worker.as_ref() {
+                Some((e, w)) => *e == sello && w.jar_path() == jar,
+                None => false,
+            };
+            if !vigente {
                 st.worker = None; // relevo: se deja caer fuera del cerrojo
             }
-            st.worker.take() // el cerrojo se suelta aquí: la petición no lo retiene
+            (st.worker.take(), sello) // el cerrojo se suelta aquí
         };
         let mut w = match existente {
-            Some(w) => w,
+            Some((_, w)) => w,
             None => {
                 // Arranque sin el cerrojo: cargar el ayudante tarda segundos.
                 let w = spawn(jar)?;
-                slot_recheck(closing)?;
+                slot_recheck(closing, self.epoch.load(Ordering::Acquire), sello)?;
                 w
             }
         };
@@ -140,10 +156,10 @@ impl<W: Reapable> Slot<W> {
         let mut st = lock(&self.state);
         match out {
             Cycle::Clean(r) => {
-                if !closing.load(Ordering::SeqCst) {
+                if !closing.load(Ordering::SeqCst) && self.epoch.load(Ordering::Acquire) == sello {
                     st.last_use = now;
-                    st.worker = Some(w);
-                } // si cierra, se deja caer
+                    st.worker = Some((sello, w));
+                } // si cierra o le relevaron, se deja caer
                 Ok(r)
             }
             Cycle::Broken(r) => {
@@ -162,9 +178,25 @@ impl<W: Reapable> Slot<W> {
             Err(TryLockError::WouldBlock) => return None,
         };
         match st.worker.as_ref() {
-            Some(w) if p(w, st.last_use) => st.worker.take(),
+            Some((_, w)) if p(w, st.last_use) => st.worker.take().map(|(_, w)| w),
             _ => None,
         }
+    }
+
+    /// Retira el trabajador por relevo subiendo la época. `true` = el cerrojo
+    /// estaba tomado (barrido, otro `with`); el sello invalida igualmente lo
+    /// que estuviera en curso, así que el relevo es efectivo sin bloquear.
+    pub(crate) fn retire(&self) -> bool {
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        let mut st = match self.state.try_lock() {
+            Ok(g) => g,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return true,
+        };
+        let old = st.worker.take().map(|(_, w)| w);
+        drop(st);
+        drop(old);
+        false
     }
 
     #[cfg(test)]
@@ -173,9 +205,12 @@ impl<W: Reapable> Slot<W> {
     }
 }
 
-fn slot_recheck(closing: &AtomicBool) -> Result<(), RtError> {
+fn slot_recheck(closing: &AtomicBool, ahora: u64, sello: u64) -> Result<(), RtError> {
     if closing.load(Ordering::SeqCst) {
         return Err(RtError::Closing);
+    }
+    if ahora != sello {
+        return Err(RtError::Retired);
     }
     Ok(())
 }
@@ -234,10 +269,6 @@ impl<W: Reapable> Runtime<W> {
         &self.closing
     }
 
-    pub(crate) fn set_closing(&self, v: bool) {
-        self.closing.store(v, Ordering::SeqCst);
-    }
-
     pub(crate) fn client(&self) -> &crate::youtube::Client {
         self.client.get_or_init(crate::youtube::new_client)
     }
@@ -258,16 +289,19 @@ impl<W: Reapable> Runtime<W> {
 
     /// Cierra: nada nuevo arranca y los huecos libres se vacían. Devuelve
     /// cuántos quedaron ocupados (los cubre el barrido de salida).
+    /// Cierre definitivo (salida): corta arranques y retira los ayudantes.
     pub(crate) fn close_all(&self) -> usize {
         self.closing.store(true, Ordering::SeqCst);
+        self.retire_all()
+    }
+
+    /// Retira los ayudantes de ESTA fuente sin tocar `closing` (relevos).
+    pub(crate) fn retire_all(&self) -> usize {
         self.slots
             .iter()
-            .map(|s| match s.try_take_if(|_, _| true) {
-                Some(w) => {
-                    drop(w);
-                    0
-                }
-                None => usize::from(s.is_some_any()),
+            .map(|s| match s.retire() {
+                false => 0,
+                true => usize::from(s.is_some_any()),
             })
             .sum()
     }
@@ -499,6 +533,122 @@ mod tests {
             |_| Cycle::Clean(()),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn retirada_corta_un_arranque_ya_en_marcha() {
+        let rt = rt();
+        let slot = rt.slot(SourceId::Primary);
+        let r = slot.with(
+            &rt.closing,
+            Instant::now(),
+            None,
+            |_| {
+                slot.retire(); // relevo mientras se arranca
+                Ok::<_, RtError>(fake(true))
+            },
+            |_| Cycle::Clean(()),
+        );
+        assert!(matches!(r, Err(RtError::Retired)));
+        assert!(!slot.is_some(), "el arrancado sobraba y se dejó caer");
+        let _ = slot
+            .with(
+                &rt.closing,
+                Instant::now(),
+                None,
+                |_| Ok::<_, RtError>(fake(true)),
+                |_| Cycle::Clean(()),
+            )
+            .unwrap();
+        assert!(slot.is_some());
+    }
+
+    #[test]
+    fn retirada_con_trabajador_en_curso_no_lo_restaura() {
+        let rt = rt();
+        let slot = rt.slot(SourceId::Primary);
+        slot.with(
+            &rt.closing,
+            Instant::now(),
+            None,
+            |_| Ok::<_, RtError>(fake(true)),
+            |_| Cycle::Clean(()),
+        )
+        .unwrap();
+        // En curso: el trabajador está FUERA del cerrojo, así que la retirada
+        // no lo ve; el sello lo invalida y la restauración lo descarta.
+        let pendiente = std::sync::atomic::AtomicBool::new(false);
+        let _ = slot
+            .with(
+                &rt.closing,
+                Instant::now(),
+                None,
+                |_| Ok::<_, RtError>(fake(true)),
+                |w| {
+                    pendiente.store(slot.retire(), Ordering::SeqCst);
+                    w.idle = true;
+                    Cycle::Clean(())
+                },
+            )
+            .unwrap();
+        assert!(
+            !pendiente.load(Ordering::SeqCst),
+            "el cerrojo no estaba tomado"
+        );
+        assert!(!slot.is_some(), "no se restauró el relevado");
+        let _ = slot
+            .with(
+                &rt.closing,
+                Instant::now(),
+                None,
+                |_| Ok::<_, RtError>(fake(true)),
+                |_| Cycle::Clean(()),
+            )
+            .unwrap();
+        assert!(slot.is_some());
+    }
+
+    #[test]
+    fn retirar_una_fuente_no_toca_las_demas() {
+        // Dos contenedores (equivalente a dos fuentes en N=1 cada uno).
+        let a = rt();
+        let b = rt();
+        let mut na = 0;
+        let mut nb = 0;
+        let _ = a.slot(SourceId::Primary).with(
+            &a.closing,
+            Instant::now(),
+            None,
+            |_| {
+                na += 1;
+                Ok::<_, RtError>(fake(true))
+            },
+            |_| Cycle::Clean(()),
+        );
+        let _ = b.slot(SourceId::Primary).with(
+            &b.closing,
+            Instant::now(),
+            None,
+            |_| {
+                nb += 1;
+                Ok::<_, RtError>(fake(true))
+            },
+            |_| Cycle::Clean(()),
+        );
+        assert_eq!(a.retire_all(), 0);
+        assert!(!a.slots[0].is_some());
+        assert!(b.slots[0].is_some(), "B conserva su ayudante");
+        let _ = b.slot(SourceId::Primary).with(
+            &b.closing,
+            Instant::now(),
+            None,
+            |_| {
+                nb += 1;
+                Ok::<_, RtError>(fake(true))
+            },
+            |_| Cycle::Clean(()),
+        );
+        assert_eq!((na, nb), (1, 1), "B reutilizó, no respawneó");
     }
 
     #[test]
