@@ -1,6 +1,22 @@
 # Roadmap Media Center — firmado por Oblivious (Independent Review Node, ronda 3)
 
-Fecha: 2026-12-23 · Fuente: /tmp/obtickets/t_r3.clean.txt (auditoría r1, evidencia r2, roadmap r3)
+## Máximas del proyecto (owner, 2026-12-23 — load-bearing)
+
+- **Ligero**: sin regresión medible de RAM/CPU/arranque en el núcleo; nada siempre-activo.
+- **Presupuesto RAM**: ronda los 200-400 MB en uso normal (no 1 GB). Escala de referencia para toda decisión.
+- **Modular**: componentes opcionales; quien solo quiera la app actual no carga nada extra.
+- **Lo que funciona, funciona bien**: la app puede evolucionar (incluso su core), pero sin degeneración; sin regresiones de recursos.
+- **Sin amalgama**: diseño cohesionado, no apps pegadas.
+
+**Decisión estratégica (consultada y firmada): EVOLUCIÓN EN SITIO**, no fork:
+- Artefacto por defecto «lean» (features off) + `full` opcional; solo dos configuraciones soportadas.
+- Puertas (gate en CI): tamaño, libs enlazadas, deps y tiempos/PSS contra baseline S1 (>2% o ruido ⇒ falla).
+- `SourceEntry` lazy en el registry (metadata+ctor, cero I/O antes del primer frame); sin plugins dinámicos.
+- Regla de admisión de componentes: es adaptador u opener externo, no añade nada a lean, y se borra quitando un crate + una línea.
+- El adaptador-fixture entra JUNTO al trait (no en S10); split del core obligatorio antes de cualquier componente con vista propia.
+- Tripwires de bifurcación (fork): otro toolkit/player/runtime; <20% de fixes tocando core compartido; 2 cambios de API core sin beneficio para la fuente primaria; formato sin migración lossless; segundo mantenedor. Paso a frontend (b) fino: componente con vista top-level; `cfg` fuera del composition root; lean incumple presupuesto sin poder gated.
+
+Fecha: 2026-12-23 · Fuente: /tmp/obtickets/t_r3.clean.txt (auditoría r1, evidencia r2, roadmap r3); decisión estratégica: t_fork.clean.txt (oblivious-deep).
 
 ## Veredictos finales (PARTE A)
 

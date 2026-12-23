@@ -60,7 +60,7 @@ pub fn remove() {
 
 fn fetch((name, sum): (&str, &str), dest: &Path) -> Result<(), String> {
     let part = dest.with_extension("part");
-    crate::youtube::download_to(&format!("{RELEASE}/{name}"), &part)?;
+    crate::net::download_to(&format!("{RELEASE}/{name}"), &part)?;
     if sha256(&part).as_deref() != Some(sum) {
         let _ = std::fs::remove_file(&part);
         return Err(

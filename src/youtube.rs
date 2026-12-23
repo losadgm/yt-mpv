@@ -439,26 +439,6 @@ pub fn translate(texts: &[String], from: &str, to: &str) -> Result<Vec<String>, 
 }
 
 /// Descarga un archivo grande (yt-dlp) directamente a disco.
-pub fn download_to(url: &str, dest: &std::path::Path) -> Result<(), String> {
-    let request = client()
-        .agent
-        .get(url)
-        .config()
-        .timeout_global(Some(Duration::from_secs(600)))
-        .build();
-    let mut resp = request.call().map_err(|e| match e {
-        ureq::Error::StatusCode(code) => t!("el servidor respondió con un error {}", code),
-        e => t!("sin conexión ({})", e),
-    })?;
-    let result = std::fs::File::create(dest)
-        .and_then(|mut f| std::io::copy(&mut resp.body_mut().as_reader(), &mut f))
-        .map_err(|e| e.to_string());
-    if result.is_err() {
-        let _ = std::fs::remove_file(dest);
-    }
-    result.map(|_| ())
-}
-
 /// Versión actual del cliente web y el identificador de visitante, de
 /// `sw.js_data` (3 KB) en lugar de la portada (1 MB).
 fn fetch_context() -> Option<Context> {

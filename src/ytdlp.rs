@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 
 use crate::i18n::{n, tr};
-use crate::util::{home, query_param};
+use crate::util::home;
 
 // ---------------------------------------------------------------------------
 // Herramientas externas
@@ -28,6 +28,10 @@ pub struct Tools {
     /// (p. ej. el que instala apt en Ubuntu 24.04 / Mint 22: 2024.04.09).
     pub ytdlp_outdated: Option<String>,
     pub ffmpeg: bool,
+    /// Sesión de cuenta por código, inyectada desde el composition root (aquí
+    /// no se depende del módulo de la fuente).
+    pub(crate) code_session: Option<fn() -> bool>,
+    pub(crate) code_bearer: Option<fn() -> Option<String>>,
     /// QuickJS que trae el paquete, para los vídeos que YouTube no da sin
     /// resolver sus retos de JavaScript (ver `JsMode`).
     pub qjs: Option<PathBuf>,
@@ -104,7 +108,7 @@ fn version_at_least(version: &str, min: (u32, u32)) -> bool {
 
 /// Localiza yt-dlp, ffmpeg y QuickJS. La versión de yt-dlp se toma de
 /// la caché si el ejecutable no ha cambiado (arrancar yt-dlp cuesta ~0,5 s).
-pub fn detect_tools(cache: &VersionCache) -> Tools {
+pub fn detect_tools(cache: &VersionCache, hooks: ToolHooks) -> Tools {
     let found = std::env::var_os("YTMPV_YTDLP")
         .map(PathBuf::from)
         .filter(|p| is_executable(p))
@@ -134,7 +138,17 @@ pub fn detect_tools(cache: &VersionCache) -> Tools {
         qjs: find_qjs(),
         cookies: None,
         antibot: None,
+        code_session: Some(hooks.code_session),
+        code_bearer: Some(hooks.code_bearer),
     }
+}
+
+/// Enlaces al estado de la sesión por código, inyectados desde el composition
+/// root para que este módulo no dependa del de la fuente.
+#[derive(Clone, Copy)]
+pub struct ToolHooks {
+    pub code_session: fn() -> bool,
+    pub code_bearer: fn() -> Option<String>,
 }
 
 impl Tools {
@@ -195,7 +209,7 @@ impl Tools {
 
     /// Si hay una cuenta con la que reintentar (cookies o sesión por código).
     fn has_account(&self) -> bool {
-        self.cookies.is_some() || crate::youtube::code_session()
+        self.cookies.is_some() || self.code_session.is_some_and(|f| f())
     }
 
     /// Permiso de la sesión por código si `mode` usa la cuenta y no hay
@@ -203,8 +217,9 @@ impl Tools {
     /// Puede hacer una petición: no llamarla en el hilo de la interfaz.
     pub fn session_bearer(&self, mode: Mode) -> Option<String> {
         (mode == Mode::Account && self.cookies.is_none())
-            .then(crate::youtube::code_bearer)
+            .then_some(self.code_bearer)
             .flatten()
+            .and_then(|f| f())
     }
 
     /// Siguiente modo a probar tras fallar con `mode` (None: no hay arreglo).
@@ -1761,7 +1776,7 @@ fn check_kind(mut info: VideoInfo) -> Result<VideoInfo, String> {
     }
     // Las traducciones automáticas a ~150 idiomas ocupan ~0,5 MB y sólo se
     // usan la original y la del idioma de la interfaz (ver `subtitle_tracks`).
-    let (ui, language) = (crate::youtube::ui_language(), info.language.clone());
+    let (ui, language) = (crate::i18n::current(), info.language.clone());
     if info.translation_langs.is_empty() {
         info.translation_langs = info
             .automatic_captions
@@ -2031,7 +2046,7 @@ fn worker_extract(tools: &Tools, mode: Mode, url: &str) -> Option<Result<VideoIn
     let bin = tools.ytdlp.clone()?;
     let mut args = tools.args(mode);
     args.extend(EXTRACT_ARGS.map(String::from));
-    let lang = crate::youtube::ui_language();
+    let lang = crate::i18n::current();
     let request = serde_json::json!({ "args": args, "url": url, "bearer": tools.session_bearer(mode), "lang": lang, "renew": NEW_VISIT.swap(false, Ordering::Relaxed) }).to_string();
     let asked = Instant::now();
     let answer = {
@@ -2134,11 +2149,11 @@ fn vpn_of_route(route: &str) -> Option<&'static str> {
 /// Explicación de los errores más comunes de YouTube (yt-dlp los da en
 /// inglés y con instrucciones para la línea de órdenes). None: es otro, o
 /// puede que con el yt-dlp de mpv sí funcione.
-pub fn friendly_error(e: &str) -> Option<String> {
+pub fn friendly_error(e: &str, signed_in: bool) -> Option<String> {
     let msg = if crate::net::is_network_error(e) {
         t!("Sin conexión a Internet. Lo que tengas descargado se puede ver igualmente.")
     } else if is_bot_check(e) {
-        let base = if crate::youtube::signed_in() {
+        let base = if signed_in {
             t!("YouTube pide confirmar que no eres un robot y no ha aceptado tu sesión para este vídeo. Prueba de nuevo dentro de un rato.")
         } else {
             t!("YouTube pide confirmar que no eres un robot desde tu conexión. Con tu cuenta se puede ver: inicia sesión y se reintentará.")
@@ -2648,8 +2663,7 @@ pub fn install_ytdlp() -> Result<PathBuf, String> {
     let url = format!("https://github.com/yt-dlp/yt-dlp/releases/latest/download/{asset}");
     let tmp = dir.join("yt-dlp.part");
     let dest = dir.join("yt-dlp");
-    crate::youtube::download_to(&url, &tmp)
-        .map_err(|e| t!("No se pudo descargar yt-dlp: {}", e))?;
+    crate::net::download_to(&url, &tmp).map_err(|e| t!("No se pudo descargar yt-dlp: {}", e))?;
     install_executable(&tmp, &dest)?;
     version_of(&dest)
         .ok_or_else(|| t!("yt-dlp descargado pero no se puede ejecutar").to_string())?;
@@ -2759,33 +2773,7 @@ pub fn split_url(url: &str) -> Option<(&str, &str)> {
 }
 
 pub fn youtube_id(url: &str) -> Option<String> {
-    let (host, path) = split_url(url)?;
-    let valid = |id: &str| {
-        id.len() == 11
-            && id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    };
-    let id = match host {
-        "youtu.be" => path.split(['?', '#', '/']).next().map(str::to_string),
-        "youtube.com" | "youtube-nocookie.com" => {
-            let (p, query) = path.split_once('?').unwrap_or((path, ""));
-            if p == "watch" {
-                query_param(query, "v").map(str::to_string)
-            } else {
-                let mut parts = p.split('/');
-                match parts.next() {
-                    Some("shorts" | "live" | "embed" | "v" | "e") => {
-                        parts.next().map(str::to_string)
-                    }
-                    _ => None,
-                }
-            }
-        }
-        _ => None,
-    }?;
-    let id: String = id.split('#').next().unwrap_or("").to_string();
-    valid(&id).then_some(id)
+    crate::ids::v1::parse(url).map(|c| c.id)
 }
 
 #[cfg(test)]
@@ -3050,7 +3038,13 @@ mod tests {
     #[ignore = "descarga yt-dlp de internet"]
     fn first_run_tools() {
         install_ytdlp().expect("instalar yt-dlp");
-        let tools = detect_tools(&None);
+        let tools = detect_tools(
+            &None,
+            ToolHooks {
+                code_session: || false,
+                code_bearer: || None,
+            },
+        );
         eprintln!("yt-dlp {:?} · QuickJS {:?}", tools.ytdlp_version, tools.qjs);
         let (info, js) =
             fetch_info(&tools, "https://www.youtube.com/watch?v=h0IohoxBVXs").expect("info");
@@ -3066,7 +3060,13 @@ mod tests {
     #[test]
     #[ignore]
     fn real_download() {
-        let tools = detect_tools(&None);
+        let tools = detect_tools(
+            &None,
+            ToolHooks {
+                code_session: || false,
+                code_bearer: || None,
+            },
+        );
         assert!(tools.ytdlp.is_some(), "yt-dlp no encontrado");
         let url = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
         let (info, _) = fetch_info(&tools, url).expect("info");
@@ -3126,7 +3126,13 @@ mod tests {
     #[test]
     #[ignore = "descarga real"]
     fn subs_download() {
-        let tools = detect_tools(&None);
+        let tools = detect_tools(
+            &None,
+            ToolHooks {
+                code_session: || false,
+                code_bearer: || None,
+            },
+        );
         let url = std::env::var("YTMPV_TEST_URL")
             .unwrap_or("https://www.youtube.com/watch?v=jNQXAC9IVRw".into());
         let dir = std::env::temp_dir().join(format!("ytmpv-subs-{}", std::process::id()));

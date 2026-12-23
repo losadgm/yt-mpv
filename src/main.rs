@@ -6,6 +6,7 @@ mod i18n;
 mod account;
 mod config;
 mod gtk_theme;
+mod ids;
 mod library;
 mod mpv;
 mod nav;
@@ -1856,7 +1857,7 @@ impl State {
         let msg = if log.is_empty() {
             mpv::error_string(error)
         } else {
-            ytdlp::friendly_error(&log).unwrap_or(log.clone())
+            ytdlp::friendly_error(&log, youtube::signed_in()).unwrap_or(log.clone())
         };
         app.set_player_offer_sign_in(ytdlp::is_bot_check(&log));
         app.set_player_error(msg.into());
@@ -1915,7 +1916,7 @@ impl State {
                         if net::is_network_error(&e) {
                             net::went_offline();
                         }
-                        let friendly = ytdlp::friendly_error(&e);
+                        let friendly = ytdlp::friendly_error(&e, youtube::signed_in());
                         app.set_info_state(3);
                         app.set_info_error(friendly.clone().unwrap_or_else(|| e.clone()).into());
                         if !waiting {
@@ -2467,7 +2468,7 @@ impl State {
                 if net::is_network_error(&msg) {
                     net::went_offline();
                 }
-                let msg = ytdlp::friendly_error(&msg).unwrap_or(msg);
+                let msg = ytdlp::friendly_error(&msg, youtube::signed_in()).unwrap_or(msg);
                 self.update_download(id, |d| {
                     d.state = DL_ERROR;
                     d.indeterminate = false;
@@ -2519,8 +2520,14 @@ impl State {
             return;
         }
         app.set_ytdlp_busy(true);
+        // Las mismas conexiones a la sesión por código (el composition root
+        // las conoce; este método corre fuera del hilo de la interfaz).
+        let hooks = ytdlp::ToolHooks {
+            code_session: youtube::code_session,
+            code_bearer: youtube::code_bearer,
+        };
         background(
-            move || (work(), ytdlp::detect_tools(&None)),
+            move || (work(), ytdlp::detect_tools(&None, hooks)),
             move |st, (result, tools)| {
                 st.app().set_ytdlp_busy(false);
                 // La sesión no es parte de lo que se busca: se conserva.
@@ -3388,7 +3395,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let _ = slint::set_xdg_app_id("yt-mpv");
     let config = Config::load();
     i18n::set(&config.language);
-    let mut tools = ytdlp::detect_tools(&config.ytdlp_cache);
+    let mut tools = ytdlp::detect_tools(
+        &config.ytdlp_cache,
+        ytdlp::ToolHooks {
+            code_session: youtube::code_session,
+            code_bearer: youtube::code_bearer,
+        },
+    );
     tools.antibot = potoken::files().filter(|_| config.antibot);
 
     // mpv usa LC_NUMERIC para interpretar números.

@@ -1,0 +1,262 @@
+//! Identidades de fuentes y de contenido.
+//!
+//! Módulo HOJA: no depende de nada del crate (sólo de `serde`), así que
+//! cualquiera puede depender de él sin crear ciclos. Aquí vive el contrato de
+//! identidad para el mundo multi-fuente:
+//!
+//! - [`SourceId`]: de qué fuente viene un elemento (YouTube hoy, otras mañana).
+//! - [`ContentId`]: fuente + identificador crudo, serializable. Los datos
+//!   antiguos (IDs desnudos de YouTube) siguen siendo válidos tal cual.
+
+use serde::{Deserialize, Serialize};
+
+/// Fuentes de contenido reconocidas.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub enum SourceId {
+    /// La fuente original de la app (YouTube vía yt-dlp).
+    V1,
+}
+
+impl SourceId {
+    /// Fuente de los datos históricos (guardados sin prefijo).
+    pub const LEGACY: SourceId = SourceId::V1;
+    /// Todas las fuentes compiladas (el registro extiende esto en S6).
+    pub const ALL: &'static [SourceId] = &[SourceId::V1];
+
+    /// Clave corta para serializar. Jamás «http», «https» ni «file»: un
+    /// prefijo así colisionaría con URLs/ridas guardadas en el futuro.
+    pub const fn key(self) -> &'static str {
+        match self {
+            SourceId::V1 => "v1",
+        }
+    }
+
+    pub fn from_key(k: &str) -> Option<Self> {
+        match k {
+            "v1" => Some(SourceId::V1),
+            _ => None,
+        }
+    }
+}
+
+/// Identidad de un elemento: fuente + id crudo.
+///
+/// Serializa como `String`: `"id"` (fuente LEGACY) o `"clave:id"`. Al leer,
+/// todo lo que no lleve un prefijo conocido se interpreta como LEGACY, así
+/// que los datos guardados por versiones anteriores cargan sin migración.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub struct ContentId {
+    pub source: SourceId,
+    pub id: String,
+}
+
+impl From<&str> for ContentId {
+    fn from(s: &str) -> Self {
+        Self::from(s.to_string())
+    }
+}
+
+impl From<String> for ContentId {
+    fn from(s: String) -> Self {
+        s.split_once(':')
+            .and_then(|(k, id)| {
+                Some(Self {
+                    source: SourceId::from_key(k)?,
+                    id: id.into(),
+                })
+            })
+            .unwrap_or_else(|| Self {
+                source: SourceId::LEGACY,
+                id: s.clone(),
+            })
+    }
+}
+
+impl From<ContentId> for String {
+    fn from(c: ContentId) -> String {
+        // Un id LEGACY que lleva dentro «clave:…» se escapa con prefijo para
+        // que la lectura no lo confunda con otro contenido.
+        let ambiguo =
+            c.id.split_once(':')
+                .is_some_and(|(k, _)| SourceId::from_key(k).is_some());
+        if c.source == SourceId::LEGACY && !ambiguo {
+            c.id
+        } else {
+            format!("{}:{}", c.source.key(), c.id)
+        }
+    }
+}
+
+impl std::fmt::Display for ContentId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&String::from(self.clone()))
+    }
+}
+
+impl ContentId {
+    /// Clave segura para cachés y nombres de fichero: los ids históricos de
+    /// YouTube (alfabeto seguro, sin dos puntos) quedan tal cual para no romper
+    /// las carpetas existentes; todo lo demás se escapa con la fuente delante.
+    pub fn cache_key(&self) -> String {
+        let historico = self.source == SourceId::LEGACY
+            && !self.id.contains(':')
+            && self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+        if historico {
+            return self.id.clone();
+        }
+        let escapado: String = self
+            .id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                    c.to_string()
+                } else {
+                    format!("%{:02X}", c as u32)
+                }
+            })
+            .collect();
+        format!("{}~{}", self.source.key(), escapado)
+    }
+}
+
+/// Parseo de URLs de la fuente V1 (movido del backend de descargas).
+pub mod v1 {
+    use super::ContentId;
+
+    /// Divide `host/path` de una URL sencilla (como el original del backend).
+    fn split_url(url: &str) -> Option<(&str, &str)> {
+        let rest = url.split_once("://")?.1;
+        let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+        Some((
+            host.trim_start_matches("www.")
+                .trim_start_matches("m.")
+                .trim_start_matches("music."),
+            path,
+        ))
+    }
+
+    fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+        query.split('&').find_map(|pair| {
+            let (k, v) = pair.split_once('=')?;
+            (k == key).then_some(v)
+        })
+    }
+
+    /// Extrae el contenido de una URL de la fuente V1.
+    pub fn parse(url: &str) -> Option<ContentId> {
+        let (host, path) = split_url(url)?;
+        let valid = |id: &str| {
+            id.len() == 11
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        };
+        let id = match host {
+            "youtu.be" => path.split(['?', '#', '/']).next().map(str::to_string),
+            "youtube.com" | "youtube-nocookie.com" => {
+                let (p, query) = path.split_once('?').unwrap_or((path, ""));
+                if p == "watch" {
+                    query_param(query, "v").map(str::to_string)
+                } else {
+                    let mut parts = p.split('/');
+                    match parts.next() {
+                        Some("shorts" | "live" | "embed" | "v" | "e") => {
+                            parts.next().map(str::to_string)
+                        }
+                        _ => None,
+                    }
+                }
+            }
+            _ => None,
+        }?;
+        let id: String = id.split('#').next().unwrap_or("").to_string();
+        valid(&id).then_some(ContentId {
+            source: super::SourceId::V1,
+            id,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn viajes_ida_y_vuelta() {
+        let viajes = [
+            "abcdefghijk",    // legacy desnudo
+            "v1:abcdefghijk", // con prefijo
+            "v1:a:b:c",       // id con dos puntos internos
+            "zz:desconocido", // prefijo desconocido (queda como legacy con «:»)
+            "a-b_c-D-E-F-G",  // alfabeto de YouTube
+        ];
+        // Todas las formas CANONIZAN al viaje de ida y vuelta: el prefijo
+        // redundante de la fuente histórica se desprende (LEGACY == V1), pero
+        // la identidad estructural se conserva.
+        let canonicas = [
+            "abcdefghijk",
+            "abcdefghijk",
+            "a:b:c",
+            "zz:desconocido",
+            "a-b_c-D-E-F-G",
+        ];
+        for (original, canon) in viajes.iter().zip(canonicas) {
+            let cid: ContentId = (*original).into();
+            let serializado: String = cid.clone().into();
+            assert_eq!(serializado, canon, "canonización de {original}");
+            let cid2: ContentId = serializado.clone().into();
+            assert_eq!(cid, cid2);
+        }
+    }
+
+    #[test]
+    fn ids_legacy_solo_un_prefijo_escape() {
+        // Un id legacy que EMPIEZA con una clave conocida se escapa al
+        // serializar, para que al leer no se convierta en otro contenido.
+        let cid = ContentId {
+            source: SourceId::LEGACY,
+            id: "v1:duplicado".into(),
+        };
+        assert_eq!(String::from(cid), "v1:v1:duplicado");
+    }
+
+    #[test]
+    fn claves_de_cache_estables() {
+        // Legacy: igual que siempre (losdirectorios viejos siguen valiendo).
+        let legacy: ContentId = "abcdefghijk".into();
+        assert_eq!(legacy.cache_key(), "abcdefghijk");
+        // Otros: escapados y con la fuente delante.
+        let otro = ContentId {
+            source: SourceId::V1,
+            id: "sp ace/slash".into(),
+        };
+        assert_eq!(otro.cache_key(), "v1~sp%20ace%2Fslash");
+        // Legacy con «:» se escapa también (podría confundirse con prefijo).
+        let confuso: ContentId = "a:b".into();
+        assert_eq!(confuso.cache_key(), "v1~a%3Ab");
+        let real: ContentId = "v1:a:b".into();
+        assert_eq!(real.cache_key(), "v1~a%3Ab");
+    }
+
+    #[test]
+    fn parse_urls_v1() {
+        use super::v1::parse;
+        let vid = parse("https://www.youtube.com/watch?v=jNQXAC9IVRw").unwrap();
+        assert_eq!(vid.source, SourceId::V1);
+        assert_eq!(vid.id, "jNQXAC9IVRw");
+        for url in [
+            "https://youtu.be/jNQXAC9IVRw?si=x",
+            "https://www.youtube.com/shorts/jNQXAC9IVRw",
+            "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw",
+        ] {
+            assert_eq!(parse(url).unwrap().id, "jNQXAC9IVRw", "{url}");
+        }
+        // No-URLs y extras: nada.
+        assert!(parse("https://example.org/watch?v=jNQXAC9IVRw").is_none());
+        assert!(parse("https://www.youtube.com/playlist?list=PL123").is_none());
+    }
+}

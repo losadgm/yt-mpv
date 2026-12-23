@@ -5,7 +5,7 @@
 
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 static OFFLINE: AtomicBool = AtomicBool::new(false);
@@ -100,4 +100,25 @@ fn reachable_v6() -> bool {
         .filter(|a| a.is_ipv6())
         .take(1)
         .any(|a| TcpStream::connect_timeout(&a, Duration::from_secs(3)).is_ok())
+}
+
+/// Descarga un recurso directo (GitHub, CDNs de herramientas) a un fichero.
+/// Genérico a propósito: los binarios que la app se baja no son contenido de
+/// ninguna fuente, así que no pasa por el cliente de éstas.
+pub fn download_to(url: &str, dest: &std::path::Path) -> Result<(), String> {
+    static AGENTE: OnceLock<ureq::Agent> = OnceLock::new();
+    let agent = AGENTE.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(600)))
+            .build()
+            .new_agent()
+    });
+    let mut resp = agent.get(url).call().map_err(|e| match e {
+        ureq::Error::StatusCode(code) => t!("el servidor respondió con un error {}", code),
+        e => t!("sin conexión ({})", e),
+    })?;
+    std::fs::File::create(dest)
+        .and_then(|mut f| std::io::copy(&mut resp.body_mut().as_reader(), &mut f))
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
