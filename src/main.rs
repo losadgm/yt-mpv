@@ -197,6 +197,9 @@ const DL_PROCESSING: i32 = 2;
 const DL_DONE: i32 = 3;
 const DL_ERROR: i32 = 4;
 const DL_CANCELLED: i32 = 5;
+/// Cuánto tiempo, tras un 429 de subtítulos, los trabajos nuevos arrancan sin
+/// pedir subtítulos (valor inicial razonable, no medido).
+const CAPTION_COOLDOWN: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Default)]
 struct DownloadEntry {
@@ -207,6 +210,9 @@ struct DownloadEntry {
     /// Qué se descarga y de dónde (para repetirlo con JavaScript si falla).
     job: Option<(DownloadRequest, String)>,
     mode: Mode,
+    /// Fracaso de subtítulos ya degradado: se sigue sin ellos. Afecta al
+    /// lanzamiento (strips captions) y a la etiqueta del éxito.
+    captions_dropped: Option<ytdlp::CaptionFailure>,
 }
 
 struct State {
@@ -259,6 +265,9 @@ struct State {
     progress_saved: Cell<Instant>,
     /// Un flujo se ha cortado: al acabarse el búfer no es el final del vídeo.
     stream_broken: Cell<bool>,
+    /// El servicio de subtítulos está limitando peticiones (HTTP 429): los
+    /// trabajos nuevos arrancan directamente sin subtítulos hasta que pase.
+    caption_cooldown: Cell<Option<Instant>>,
     live_reconnects: Cell<u32>,
     live_started: Cell<Option<Instant>>,
     /// Directo con línea temporal propia (ver `stream::live`).
@@ -2141,16 +2150,26 @@ impl State {
                     }
             );
         let summary = req.summary();
+        // Mientras el servicio de subtítulos limite peticiones, los trabajos
+        // nuevos van directos sin subtítulos (los pidió el usuario: se lo
+        // avisamos de una vez).
+        let sin_subs_inicio = req.wants_captions() && self.caption_cooldown_active();
         let entry = DownloadEntry {
             dir,
             merged,
             job: Some((req, url)),
+            captions_dropped: sin_subs_inicio.then_some(ytdlp::CaptionFailure::RateLimited),
             ..Default::default()
         };
         let id = self.push_download(&title, summary, is_audio, entry);
         // Muestra la lista para que se vea el progreso y, si falla, el motivo.
         self.app().set_panel_tab(3);
         self.run_download(id, self.info_mode.get());
+        if sin_subs_inicio {
+            self.toast(t!(
+                "El servicio de subtítulos está limitando peticiones: se descargará sin ellos."
+            ));
+        }
         self.toast(t!("Descargando «{}»", ellipsize(&title, 48)));
     }
 
@@ -2204,6 +2223,11 @@ impl State {
         {
             return;
         }
+        let sin_subs = self
+            .entries
+            .borrow()
+            .get(&id)
+            .is_some_and(|e| e.captions_dropped.is_some());
         let Some(((req, url), dir)) = self
             .entries
             .borrow()
@@ -2211,6 +2235,13 @@ impl State {
             .and_then(|e| Some((e.job.clone()?, e.dir.clone())))
         else {
             return;
+        };
+        // Degradación: los reintentos van SIN subtítulos (la petición original
+        // se conserva para un reintento posterior con ellos).
+        let req = if sin_subs {
+            req.without_captions()
+        } else {
+            req
         };
         // Limita las actualizaciones de progreso a ~8 por segundo.
         let last = Mutex::new(None::<Instant>);
@@ -2249,23 +2280,50 @@ impl State {
 
     /// Repite de otro modo (ver `ytdlp::Mode`) una descarga que ha fallado.
     fn retry_download(&self, id: i32, error: &str) -> bool {
-        let next = self.entries.borrow().get(&id).and_then(|e| {
-            let (_, url) = e.job.as_ref()?;
-            self.tools.borrow().next_mode(url, e.mode, error)
+        // Un fracaso por subtítulos no cambia de modo: se degrada a
+        // «sin subtítulos» EN EL MISMO modo, una sola vez por ejecución.
+        let decision = self.entries.borrow_mut().get_mut(&id).and_then(|e| {
+            let (req, url) = e.job.as_ref()?;
+            if let Some(kind) = ytdlp::caption_failure(error) {
+                if kind == ytdlp::CaptionFailure::RateLimited {
+                    self.caption_cooldown
+                        .set(Some(Instant::now() + CAPTION_COOLDOWN));
+                }
+                if e.captions_dropped.is_some() || !req.wants_captions() {
+                    return None;
+                }
+                e.captions_dropped = Some(kind);
+                Some((e.mode, true))
+            } else {
+                let next = self.tools.borrow().next_mode(url, e.mode, error)?;
+                e.mode = next;
+                Some((next, false))
+            }
         });
-        let Some(mode) = next else { return false };
+        let Some((mode, sin_subs)) = decision else {
+            return false;
+        };
         self.update_download(id, |d| {
             d.state = DL_QUEUED;
             d.indeterminate = true;
-            d.status = if mode == Mode::Account {
-                t!("Reintentando con tu cuenta…")
+            d.status = if sin_subs {
+                t!("Sin subtítulos; descargando el vídeo…").into()
+            } else if mode == Mode::Account {
+                t!("Reintentando con tu cuenta…").into()
             } else {
-                t!("Reintentando con otro método…")
-            }
-            .into();
+                t!("Reintentando con otro método…").into()
+            };
         });
         self.run_download(id, mode);
         true
+    }
+
+    /// Arrancan sin subtítulos mientras el servicio de subtítulos limite
+    /// peticiones (marcado en el último 429 de subtítulos visto).
+    fn caption_cooldown_active(&self) -> bool {
+        self.caption_cooldown
+            .get()
+            .is_some_and(|t| Instant::now() < t)
     }
 
     fn update_download(&self, id: i32, f: impl FnOnce(&mut DownloadItem)) {
@@ -2381,6 +2439,11 @@ impl State {
                     e.path = path;
                 }
                 let mut title = String::new();
+                let sin_subs = self
+                    .entries
+                    .borrow()
+                    .get(&id)
+                    .is_some_and(|e| e.captions_dropped.is_some());
                 self.update_download(id, |d| {
                     d.state = DL_DONE;
                     d.progress = 1.0;
@@ -2390,6 +2453,9 @@ impl State {
                         None => name.clone(),
                     }
                     .into();
+                    if sin_subs {
+                        d.status = format!("{} · {}", d.status, t!("sin subtítulos")).into();
+                    }
                     title = d.title.to_string();
                 });
                 self.toast(t!("Descarga completada: «{}»", ellipsize(&title, 48)));
@@ -3389,6 +3455,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         hint: RefCell::new(OpenHint::default()),
         progress_saved: Cell::new(Instant::now()),
         stream_broken: Cell::new(false),
+        caption_cooldown: Cell::new(None),
         video_hidden: Cell::new(false),
         video_off: Cell::new(false),
         warm_timer: slint::Timer::default(),

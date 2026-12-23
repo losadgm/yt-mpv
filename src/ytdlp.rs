@@ -209,6 +209,12 @@ impl Tools {
 
     /// Siguiente modo a probar tras fallar con `mode` (None: no hay arreglo).
     pub fn next_mode(&self, url: &str, mode: Mode, error: &str) -> Option<Mode> {
+        // Un fracaso de subtítulos no es del extractor ni de la sesión: cambiar
+        // de modo repite la misma petición throttled. La degradación a
+        // «sin subtítulos» vive en el conductor de descargas.
+        if caption_failure(error).is_some() {
+            return None;
+        }
         const ACCOUNT: [&str; 4] = ["Sign in", "members", "Private video", "inappropriate"];
         const UNRELATED: [&str; 14] = [
             "Private video",
@@ -1640,6 +1646,32 @@ pub fn is_bot_check(error: &str) -> bool {
     error.contains("not a bot")
 }
 
+/// Fracasos al bajar SUBTÍTULOS: nunca merecen perder el vídeo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptionFailure {
+    /// El servicio de subtítulos limita peticiones (HTTP 429).
+    RateLimited,
+    /// Otro fallo (404, timeout, formato…).
+    Other,
+}
+
+/// Marca literal que yt-dlp pone al morir por los subtítulos.
+const CAPTION_MARKER: &str = "Unable to download video subtitles";
+
+/// Reconoce un fracaso por subtítulos y su clase. Sólo mira la ÚLTIMA línea:
+/// un aviso previo de subtítulos no debe tapar un error fatal del medio.
+pub fn caption_failure(error: &str) -> Option<CaptionFailure> {
+    let line = error.lines().rev().find(|l| !l.trim().is_empty())?;
+    if !line.contains(CAPTION_MARKER) {
+        return None;
+    }
+    Some(if line.contains("HTTP Error 429") {
+        CaptionFailure::RateLimited
+    } else {
+        CaptionFailure::Other
+    })
+}
+
 /// Toma nota de las comprobaciones de robots. Mira la red: no llamarla en el
 /// hilo de la interfaz.
 fn note_error(error: &str) {
@@ -2226,6 +2258,27 @@ pub enum DownloadRequest {
 }
 
 impl DownloadRequest {
+    /// Pide incrustar subtítulos.
+    pub fn wants_captions(&self) -> bool {
+        matches!(
+            self,
+            Self::Video {
+                subtitles: Some(_),
+                ..
+            }
+        )
+    }
+
+    /// Copia sin subtítulos (para degradar tras un fracaso de éstos). La
+    /// petición original no se toca: un reintento posterior puede pedirlos.
+    pub fn without_captions(&self) -> Self {
+        let mut r = self.clone();
+        if let Self::Video { subtitles, .. } = &mut r {
+            *subtitles = None;
+        }
+        r
+    }
+
     pub fn summary(&self) -> String {
         match self {
             DownloadRequest::Video {
@@ -3107,5 +3160,93 @@ mod tests {
             clean_error("ERROR: [youtube] abcdefghijk: Video unavailable"),
             "Video unavailable"
         );
+    }
+
+    /// Clasificación de fracasos de subtítulos (matriz de la revisión).
+    #[test]
+    fn clases_de_fracaso_de_subtitulos() {
+        // Caso 1: cadena exacta del incidente.
+        assert_eq!(
+            caption_failure(
+                "Unable to download video subtitles for 'es': HTTP Error 429: Too Many Requests"
+            ),
+            Some(CaptionFailure::RateLimited)
+        );
+        // Caso 2: subtítulo que falla por otra razón.
+        assert_eq!(
+            caption_failure("Unable to download video subtitles for 'de': HTTP Error 404"),
+            Some(CaptionFailure::Other)
+        );
+        // Caso 4: 429 sin la marca de subtítulos no es un fracaso de subtítulos.
+        assert_eq!(caption_failure("HTTP Error 429: Too Many Requests"), None);
+        // Caso 5: aviso previo de subtítulos + error fatal del medio: manda el medio.
+        assert_eq!(
+            caption_failure(
+                "WARNING: unable to download video subtitles\nERROR: unable to download video data: HTTP Error 403"
+            ),
+            None
+        );
+        // Línea vacía final.
+        assert_eq!(caption_failure("algo\n"), None);
+        // Cadena vacía.
+        assert_eq!(caption_failure(""), None);
+    }
+
+    /// Casos 1 y 7-9: un fracaso de subtítulos NO cambia de modo; un bloqueo
+    /// real (403/bot) mantiene la escalera intacta.
+    #[test]
+    fn next_mode_no_salta_por_subtitulos() {
+        let tools = Tools {
+            antibot: Some((PathBuf::from("a"), PathBuf::from("b"))),
+            qjs: Some(PathBuf::from("q")),
+            ..Default::default()
+        };
+        let url = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
+        // Subtítulos throttled: ninguna escalera, en ningún modo.
+        let subs = "Unable to download video subtitles for 'es': HTTP Error 429: Too Many Requests";
+        assert_eq!(tools.next_mode(url, Mode::Fast, subs), None);
+        assert_eq!(tools.next_mode(url, Mode::Js, subs), None);
+        assert_eq!(tools.next_mode(url, Mode::Account, subs), None);
+        // Subtítulo 404: tampoco salta (caso 2).
+        assert_eq!(
+            tools.next_mode(
+                url,
+                Mode::Fast,
+                "Unable to download video subtitles for 'de': HTTP Error 404"
+            ),
+            None
+        );
+        // Contraste: un 403 del medio SÍ saltaría a Js con antibot disponible.
+        assert_eq!(
+            tools.next_mode(url, Mode::Fast, "HTTP Error 403"),
+            Some(Mode::Js)
+        );
+        // Y los meses conocidos no cambian: cuenta -> modo cuenta.
+        assert_eq!(tools.next_mode(url, Mode::Fast, "Sign in to confirm"), None);
+    }
+
+    /// La degradación conserva la petición original (caso 13).
+    #[test]
+    fn without_captions_conserva_la_original() {
+        let req = DownloadRequest::Video {
+            max_height: Some(1080),
+            container: Container::Mp4,
+            prefer_h264: false,
+            subtitles: Some(("es".into(), true)),
+            metadata: true,
+        };
+        assert!(req.wants_captions());
+        let pelado = req.without_captions();
+        assert!(!pelado.wants_captions());
+        // La original conserva su petición de subtítulos.
+        assert!(req.wants_captions());
+        // El audio no pide subtítulos y la copia no cambia nada.
+        let audio = DownloadRequest::Audio {
+            format: crate::AudioFormat::Opus,
+            quality: "",
+            metadata: false,
+        };
+        assert!(!audio.wants_captions());
+        assert!(!audio.without_captions().wants_captions());
     }
 }
