@@ -1,0 +1,92 @@
+//! Estado de la conexión a Internet. Cuando algo falla por falta de red se
+//! marca «sin conexión» y un hilo comprueba cada pocos segundos si ha vuelto;
+//! mientras tanto la app no intenta lo que necesita Internet (miniaturas,
+//! vistas previas, yt-dlp…) y ofrece lo descargado.
+
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+static OFFLINE: AtomicBool = AtomicBool::new(false);
+
+pub const OFFLINE_MESSAGE: &str = "Sin conexión a Internet";
+
+pub fn offline() -> bool {
+    OFFLINE.load(Ordering::Relaxed)
+}
+
+/// ¿El error es por falta de red (y no de YouTube)? Vale para los de la app
+/// y para los de yt-dlp.
+pub fn is_network_error(e: &str) -> bool {
+    const PATTERNS: [&str; 11] = [
+        OFFLINE_MESSAGE,
+        "name resolution",
+        "Name or service not known",
+        "No address associated",
+        "Failed to resolve",
+        "failed to lookup address",
+        "getaddrinfo",
+        "Network is unreachable",
+        "No route to host",
+        "Errno 101",
+        "Errno 113",
+    ];
+    PATTERNS.iter().any(|p| e.contains(p))
+}
+
+/// Marca que no hay conexión y vigila cuándo vuelve.
+pub fn went_offline() {
+    if OFFLINE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    crate::on_ui(|st| st.connection_changed());
+    std::thread::spawn(|| {
+        while !reachable() {
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        OFFLINE.store(false, Ordering::Relaxed);
+        // Puede ser otra red: con o sin IPv6.
+        *IPV6_CHECKED.lock().unwrap() = None;
+        crate::on_ui(|st| st.connection_changed());
+    });
+}
+
+fn reachable() -> bool {
+    let Some(addr) = ("www.youtube.com", 443).to_socket_addrs().ok().and_then(|mut a| a.next()) else { return false };
+    TcpStream::connect_timeout(&addr, Duration::from_secs(4)).is_ok()
+}
+
+// --- IPv6 --------------------------------------------------------------------
+
+/// YouTube pide confirmar que no se es un robot según la dirección de
+/// salida. Por IPv4 se suele compartir con mucha gente (una VPN como
+/// Cloudflare WARP, la operadora…) y por IPv6 cada conexión suele tener la
+/// suya: así que yt-dlp va por IPv6 si llega a YouTube. (Sin forzarlo, el
+/// sistema prefiere IPv4 para las direcciones IPv6 de YouTube, 2001:…)
+static IPV6: AtomicBool = AtomicBool::new(false);
+static IPV6_CHECKED: Mutex<Option<Instant>> = Mutex::new(None);
+const IPV6_RECHECK: Duration = Duration::from_secs(5 * 60);
+
+/// Si yt-dlp debe ir por IPv6. No espera: la comprobación va en otro hilo
+/// (al arrancar, cada pocos minutos y al volver la conexión).
+pub fn ipv6() -> bool {
+    let mut checked = IPV6_CHECKED.lock().unwrap();
+    if checked.is_none_or(|t| t.elapsed() > IPV6_RECHECK) {
+        *checked = Some(Instant::now());
+        std::thread::spawn(|| IPV6.store(reachable_v6(), Ordering::Relaxed));
+    }
+    IPV6.load(Ordering::Relaxed)
+}
+
+/// Fallo de red yendo por IPv6: deja de usarlo hasta volver a comprobarlo.
+/// Devuelve si se estaba usando (para repetir por IPv4).
+pub fn ipv6_failed() -> bool {
+    *IPV6_CHECKED.lock().unwrap() = None;
+    IPV6.swap(false, Ordering::Relaxed)
+}
+
+fn reachable_v6() -> bool {
+    let Ok(addrs) = ("www.youtube.com", 443).to_socket_addrs() else { return false };
+    addrs.filter(|a| a.is_ipv6()).take(1).any(|a| TcpStream::connect_timeout(&a, Duration::from_secs(3)).is_ok())
+}

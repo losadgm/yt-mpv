@@ -1,0 +1,206 @@
+// Apariencia de los subtítulos del reproductor: tamaño, color, contorno,
+// fondo y altura, con una muestra que cambia al momento (y el vídeo de
+// detrás también, si tiene subtítulos puestos).
+
+import { Theme } from "theme.slint";
+import { Button, ButtonKind, Switch, Slider, Separator } from "widgets.slint";
+
+export struct SubtitleStyle {
+    // Tamaño relativo (1 = el normal).
+    scale: float,
+    // Índice en `SubtitleColors.list`.
+    color: int,
+    outline: bool,
+    background: bool,
+    // Opacidad del fondo (0–1).
+    opacity: float,
+    // 100 abajo del todo; menos, más arriba.
+    position: int,
+}
+
+export global SubtitleColors {
+    // Los mismos que `SUB_COLORS` en main.rs.
+    out property <[color]> list: [#ffffff, #ffe14d, #5ce1ff, #7cff7c, #ff8ad8];
+}
+
+component Row inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 12px;
+    Text {
+        text: root.label;
+        color: Theme.window-fg;
+        font-size: Theme.font-size;
+        vertical-alignment: center;
+        width: 110px;
+    }
+    @children
+}
+
+export component SubtitleStyleDialog inherits Rectangle {
+    in-out property <SubtitleStyle> style;
+    callback changed();
+    callback reset();
+    callback close();
+
+    background: #00000080;
+    TouchArea {
+        clicked => { root.close(); }
+    }
+    Rectangle {
+        width: min(420px, root.width - 32px);
+        height: layout.preferred-height;
+        border-radius: 16px;
+        background: Theme.popover-bg;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000080;
+        TouchArea { }
+        layout := VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+            Text {
+                text: @tr("Apariencia de los subtítulos");
+                color: Theme.window-fg;
+                font-size: Theme.title-size;
+                font-weight: 700;
+            }
+            // Muestra sobre un fondo como de vídeo.
+            Rectangle {
+                height: 110px;
+                border-radius: 10px;
+                clip: true;
+                background: @linear-gradient(135deg, #2f4a5e 0%, #7a6446 60%, #c9b48a 100%);
+                sample := Rectangle {
+                    property <length> pad: root.style.background ? 6px : 0px;
+                    width: min(parent.width - 16px, text.preferred-width + 2 * self.pad);
+                    height: text.preferred-height + self.pad;
+                    x: (parent.width - self.width) / 2;
+                    y: 6px + (parent.height - self.height - 14px) * (root.style.position - 10) / 90;
+                    border-radius: 3px;
+                    background: root.style.background ? #000000.with-alpha(root.style.opacity) : transparent;
+                    text := Text {
+                        width: parent.width - 2 * sample.pad;
+                        text: @tr("Así se verán los subtítulos");
+                        color: SubtitleColors.list[root.style.color];
+                        font-size: 17px * root.style.scale;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                        stroke: root.style.outline ? #000000 : transparent;
+                        stroke-width: root.style.outline ? 1.5px * root.style.scale : 0px;
+                        stroke-style: outside;
+                    }
+                }
+            }
+            Row {
+                label: @tr("Tamaño");
+                Slider {
+                    minimum: 0.5;
+                    maximum: 2;
+                    value: root.style.scale;
+                    label: @tr("Tamaño");
+                    moved(v) => {
+                        root.style.scale = round(v * 20) / 20;
+                        root.changed();
+                    }
+                }
+                Text {
+                    text: round(root.style.scale * 100) + " %";
+                    color: Theme.dim-fg;
+                    font-size: Theme.small-size;
+                    vertical-alignment: center;
+                    width: 44px;
+                }
+            }
+            Row {
+                label: @tr("Color");
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    for c[i] in SubtitleColors.list: Rectangle {
+                        width: 28px;
+                        height: 28px;
+                        border-radius: 14px;
+                        background: c;
+                        border-width: root.style.color == i ? 3px : 1px;
+                        border-color: root.style.color == i ? Theme.accent-bg : #00000040;
+                        accessible-role: button;
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.style.color = i;
+                                root.changed();
+                            }
+                        }
+                    }
+                }
+            }
+            Row {
+                label: @tr("Contorno");
+                HorizontalLayout {
+                    alignment: start;
+                    Switch {
+                        label: @tr("Contorno");
+                        checked: root.style.outline;
+                        toggled(v) => {
+                            root.style.outline = v;
+                            root.changed();
+                        }
+                    }
+                }
+            }
+            Row {
+                label: @tr("Fondo");
+                Switch {
+                    label: @tr("Fondo");
+                    checked: root.style.background;
+                    toggled(v) => {
+                        root.style.background = v;
+                        root.changed();
+                    }
+                }
+                Slider {
+                    enabled: root.style.background;
+                    minimum: 0.1;
+                    maximum: 1;
+                    value: root.style.opacity;
+                    label: @tr("Opacidad del fondo");
+                    moved(v) => {
+                        root.style.opacity = round(v * 20) / 20;
+                        root.changed();
+                    }
+                }
+            }
+            Row {
+                label: @tr("Altura");
+                Slider {
+                    minimum: 0;
+                    maximum: 90;
+                    value: 100 - root.style.position;
+                    label: @tr("Altura");
+                    moved(v) => {
+                        root.style.position = 100 - round(v);
+                        root.changed();
+                    }
+                }
+            }
+            Separator { }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: @tr("Restablecer");
+                    pill: true;
+                    clicked => { root.reset(); }
+                }
+                Button {
+                    text: @tr("Listo");
+                    pill: true;
+                    kind: ButtonKind.suggested;
+                    clicked => { root.close(); }
+                }
+            }
+        }
+    }
+}

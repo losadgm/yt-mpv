@@ -1,0 +1,260 @@
+// Barra lateral de las páginas de navegación: las secciones y, debajo, los
+// canales suscritos (de la cuenta y los seguidos aquí) con un buscador.
+// Plegada, sólo las secciones con su icono. Las filas son genéricas: otra
+// fuente (Twitch, TV…) sólo añadiría las suyas.
+
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Entry, Icon, Separator, Avatar, KeyScroll, ScrollArea, ScrollZone } from "widgets.slint";
+
+export struct SideChannel {
+    name: string,
+    avatar: image,
+    // Tiene vídeos que aún no se han visto (según YouTube).
+    fresh: bool,
+}
+
+component SectionRow inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> selected;
+    in property <bool> compact;
+    callback clicked();
+
+    height: root.compact ? 62px : 40px;
+    border-radius: Theme.radius-large;
+    background: root.selected ? Theme.flat-active : ta.has-hover ? Theme.flat-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    if !root.compact: HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 20px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                width: 18px;
+                height: 18px;
+            }
+        }
+        Text {
+            text: root.text;
+            vertical-alignment: center;
+            color: Theme.window-fg;
+            font-size: Theme.font-size;
+            font-weight: root.selected ? 700 : 400;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+    if root.compact: VerticalLayout {
+        alignment: center;
+        spacing: 6px;
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                width: 20px;
+                height: 20px;
+            }
+        }
+        Text {
+            text: root.text;
+            horizontal-alignment: center;
+            color: Theme.window-fg;
+            font-size: 10px;
+            font-weight: root.selected ? 700 : 400;
+            overflow: elide;
+        }
+    }
+}
+
+component ChannelRow inherits Rectangle {
+    in property <SideChannel> channel;
+    callback clicked();
+
+    border-radius: Theme.radius-large;
+    background: ta.has-hover ? Theme.flat-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.channel.name;
+    accessible-action-default => { root.clicked(); }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            Avatar {
+                width: 24px;
+                source: root.channel.avatar;
+            }
+        }
+        Text {
+            text: root.channel.name;
+            vertical-alignment: center;
+            color: Theme.window-fg;
+            font-size: Theme.font-size;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.channel.fresh: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.accent;
+            }
+        }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    // Hay sitio para tenerla desplegada.
+    in property <bool> fits: true;
+    in property <bool> expanded: true;
+    in property <bool> hide-shorts;
+    // Sección de la página actual, en el orden de `SECTIONS` en nav.rs (-1: otra página, p. ej. un canal).
+    in property <int> section: -1;
+    in property <[SideChannel]> channels;
+    in property <bool> show-channels;
+    callback section-selected(int);
+    callback channel-selected(int);
+    // La lista de canales se acaba de crear.
+    callback opened();
+    callback filter(string);
+    // Filas de canales a la vista: sólo ésas cargan su avatar.
+    callback visible-channels(int, int);
+
+    // Ancho desplegada.
+    in property <length> open-width: 236px;
+
+    width: root.expanded ? root.open-width : 92px;
+    background: Theme.window-bg;
+
+    KeyScroll {
+        area: ScrollArea.sidebar;
+        content-y <=> page.content-y;
+        content-height: page.content-height;
+        visible-height: page.height;
+    }
+    ScrollZone {
+        area: ScrollArea.sidebar;
+    // En una ventana muy baja, se desplaza.
+    page := Flickable {
+        content-width: self.width;
+        content-height: column.height;
+        column := VerticalLayout {
+            width: parent.width;
+            height: max(root.height, self.min-height);
+            padding-left: root.expanded ? 12px : 10px;
+            padding-right: self.padding-left;
+            padding-top: 12px;
+            padding-bottom: 8px;
+            spacing: 2px;
+
+            SectionRow {
+                text: @tr("Inicio");
+                icon: Icons.home;
+                selected: root.section == 0;
+                compact: !root.expanded;
+                clicked => { root.section-selected(0); }
+            }
+            if !root.hide-shorts: SectionRow {
+                text: @tr("Shorts");
+                icon: Icons.shorts;
+                selected: root.section == 1;
+                compact: !root.expanded;
+                clicked => { root.section-selected(1); }
+            }
+            SectionRow {
+                text: @tr("Suscripciones");
+                icon: Icons.non-starred;
+                selected: root.section == 2;
+                compact: !root.expanded;
+                clicked => { root.section-selected(2); }
+            }
+            SectionRow {
+                text: @tr("Historial");
+                icon: Icons.history;
+                selected: root.section == 3;
+                compact: !root.expanded;
+                clicked => { root.section-selected(3); }
+            }
+            SectionRow {
+                text: @tr("Descargados");
+                icon: Icons.download;
+                selected: root.section == 4;
+                compact: !root.expanded;
+                clicked => { root.section-selected(4); }
+            }
+
+            if root.expanded && root.show-channels: VerticalLayout {
+                init => { root.opened(); }
+                vertical-stretch: 1;
+                spacing: 8px;
+                padding-top: 10px;
+                Separator { }
+                Text {
+                    text: @tr("Suscripciones");
+                    color: Theme.window-fg;
+                    font-size: Theme.font-size;
+                    font-weight: 700;
+                    x: 12px;
+                }
+                Entry {
+                    placeholder: @tr("Buscar canal");
+                    show-icon: true;
+                    icon: Icons.search;
+                    clearable: true;
+                    edited(t) => { root.filter(t); }
+                    cleared => { root.filter(""); }
+                }
+                Rectangle {
+                vertical-stretch: 1;
+                min-height: 114px;
+                KeyScroll {
+                    area: ScrollArea.sidebar;
+                    content-y <=> list.content-y;
+                    content-height: list.content-height;
+                    visible-height: list.visible-height;
+                }
+                list := ListView {
+                    property <length> row-h: 38px;
+                    property <int> first-row: max(0, floor(-self.content-y / self.row-h));
+                    property <int> end-row: floor((self.visible-height - self.content-y) / self.row-h) + 1;
+                    changed first-row => { root.visible-channels(self.first-row, self.end-row); }
+                    changed end-row => { root.visible-channels(self.first-row, self.end-row); }
+                    for c[i] in root.channels: ChannelRow {
+                        height: list.row-h;
+                        channel: c;
+                        clicked => { root.channel-selected(i); }
+                    }
+                }
+                }
+            }
+            if !(root.expanded && root.show-channels): Rectangle {
+                vertical-stretch: 1;
+            }
+        }
+    }
+    }
+    // Límite con el contenido.
+    Rectangle {
+        x: parent.width - self.width;
+        width: 1px;
+        background: Theme.separator;
+    }
+}

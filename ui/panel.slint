@@ -1,0 +1,603 @@
+// Panel lateral: información del vídeo, opciones de descarga y cola.
+
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Button, ButtonKind, Icon, Spinner, DropDown, Switch, ToggleGroup, TabItem, BoxedList, Row, Banner, ProgressBar, StatusPage, KeyScroll, ScrollArea, ScrollZone } from "widgets.slint";
+
+export struct FormatRow {
+    id: string,
+    title: string,
+    detail: string,
+    video-only: bool,
+    audio-only: bool,
+}
+
+// state: 0 en cola · 1 descargando · 2 procesando · 3 completada · 4 error · 5 cancelada
+export struct DownloadItem {
+    id: int,
+    title: string,
+    summary: string,
+    progress: float,
+    status: string,
+    state: int,
+    indeterminate: bool,
+    is-audio: bool,
+}
+
+component FolderRow {
+    in property <string> path;
+    callback choose();
+    callback open();
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.folder;
+                color: Theme.dim-fg;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            Text {
+                width: 100%;
+                text: root.path;
+                color: Theme.dim-fg;
+                font-size: Theme.small-size;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open(); }
+            }
+        }
+        Button {
+            text: @tr("Cambiar…");
+            kind: ButtonKind.flat;
+            clicked => { root.choose(); }
+        }
+    }
+}
+
+export component SidePanel inherits Rectangle {
+    in property <int> info-state; // 0 vacío · 1 cargando · 2 listo · 3 error
+    in property <string> info-title;
+    in property <string> info-subtitle;
+    in property <string> info-error;
+    in-out property <int> tab;
+
+    in property <[string]> video-qualities;
+    in-out property <int> video-quality;
+    in property <[string]> containers;
+    in-out property <int> video-container;
+    in-out property <bool> prefer-h264;
+    in property <[string]> dl-subtitles;
+    in-out property <int> dl-subtitle-index;
+    in-out property <bool> embed-meta;
+
+    in property <[string]> audio-formats;
+    in-out property <int> audio-format;
+    in property <[string]> audio-qualities;
+    in-out property <int> audio-quality;
+    in property <bool> audio-lossy;
+
+    in property <[FormatRow]> formats;
+    in-out property <int> selected-format: -1;
+
+    in property <string> download-dir;
+    in property <[DownloadItem]> downloads;
+    in property <int> active-downloads;
+
+    in property <bool> ytdlp-ok;
+    in property <string> ytdlp-outdated;
+    in property <bool> ytdlp-busy;
+    in property <bool> has-ffmpeg;
+
+    callback download-video();
+    callback download-audio();
+    callback download-format(string, bool);
+    callback save-subtitles();
+    callback choose-folder();
+    callback open-folder();
+    callback install-ytdlp();
+    callback retry-info();
+    callback cancel-download(int);
+    callback remove-download(int);
+    callback open-download(int);
+    callback reveal-download(int);
+    callback clear-downloads();
+
+    property <bool> ready: root.info-state == 2 && root.ytdlp-ok;
+
+    background: Theme.window-bg;
+
+    ScrollZone {
+        area: ScrollArea.downloads;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 12px;
+
+        if !root.ytdlp-ok: Banner {
+            text: root.ytdlp-outdated == ""
+                ? @tr("yt-dlp no está instalado. Es necesario para reproducir y descargar vídeos.")
+                : @tr("El yt-dlp del sistema ({}) es demasiado antiguo y ya no funciona con YouTube. Instala la versión actual para esta app (no cambia la del sistema).", root.ytdlp-outdated);
+            button-text: @tr("Instalar");
+            busy: root.ytdlp-busy;
+            activated => { root.install-ytdlp(); }
+        }
+        if root.ytdlp-ok && !root.has-ffmpeg: Banner {
+            text: @tr("Falta ffmpeg: hace falta para unir vídeo y audio y para convertir formatos. Instálalo con «sudo apt install ffmpeg».");
+        }
+
+        // Información del vídeo
+        BoxedList {
+            HorizontalLayout {
+                padding: 14px;
+                spacing: 12px;
+                // Su altura entera aunque el panel vaya justo de sitio.
+                min-height: max(64px, info-text.preferred-height + 28px);
+                if root.info-state == 1: VerticalLayout {
+                    alignment: center;
+                    Spinner {
+                    }
+                }
+                if root.info-state == 0 || root.info-state == 3: VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        source: root.info-state == 3 ? Icons.error : Icons.video;
+                        color: root.info-state == 3 ? Theme.error : Theme.dim-fg;
+                    }
+                }
+                info-text := VerticalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: root.info-state == 0 ? @tr("Ningún vídeo cargado")
+                            : root.info-state == 1 ? @tr("Obteniendo formatos…")
+                            : root.info-state == 3 ? @tr("No se pudo obtener la información")
+                            : root.info-title;
+                        color: Theme.window-fg;
+                        font-size: Theme.font-size;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        max-height: 3 * Theme.font-size * 1.4;
+                    }
+                    Text {
+                        text: root.info-state == 0 ? @tr("Pega un enlace para ver las opciones de descarga.")
+                            : root.info-state == 3 ? root.info-error
+                            : root.info-subtitle;
+                        color: root.info-state == 3 ? Theme.error : Theme.dim-fg;
+                        font-size: Theme.small-size;
+                        wrap: word-wrap;
+                        visible: self.text != "";
+                    }
+                }
+                if root.info-state == 3: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        show-icon: true;
+                        icon: Icons.refresh;
+                        tooltip: @tr("Reintentar");
+                        kind: ButtonKind.flat;
+                        clicked => { root.retry-info(); }
+                    }
+                }
+            }
+        }
+
+        ToggleGroup {
+            current <=> root.tab;
+            items: [
+                { title: @tr("Vídeo"), badge: "" },
+                { title: @tr("Audio"), badge: "" },
+                { title: @tr("Formatos"), badge: "" },
+                { title: @tr("Descargas"), badge: root.active-downloads > 0 ? root.active-downloads : "" },
+            ];
+        }
+
+        // --- Vídeo ---------------------------------------------------------
+        if root.tab == 0: VerticalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+            // Si no cabe (letra grande, ventana baja) las opciones se
+            // desplazan y la carpeta y el botón siguen a la vista.
+            sv0 := ScrollView {
+                max-height: opts0.preferred-height;
+                content-height: opts0.preferred-height;
+                content-width: self.visible-width;
+                // Antes que el hueco de abajo: así sólo se desplaza si no cabe.
+                vertical-stretch: 1000;
+                KeyScroll {
+                    area: ScrollArea.downloads;
+                    content-y <=> sv0.content-y;
+                    content-height: sv0.content-height;
+                    visible-height: sv0.visible-height;
+                }
+                opts0 := BoxedList {
+                    width: sv0.visible-width;
+                    opacity: root.ready ? 1 : 0.6;
+                    Row {
+                        title: @tr("Calidad");
+                        DropDown {
+                            label: @tr("Calidad");
+                            model: root.video-qualities;
+                            current-index <=> root.video-quality;
+                            enabled: root.ready;
+                            min-width: 150px;
+                        }
+                    }
+                    Row {
+                        title: @tr("Formato");
+                        dimmed: !root.has-ffmpeg;
+                        DropDown {
+                            label: @tr("Formato");
+                            model: root.containers;
+                            current-index <=> root.video-container;
+                            enabled: root.has-ffmpeg;
+                            min-width: 150px;
+                        }
+                    }
+                    Row {
+                        title: @tr("Priorizar H.264");
+                        subtitle: @tr("Más compatible con reproductores antiguos (máx. 1080p)");
+                        dimmed: root.video-container != 0 || !root.has-ffmpeg;
+                        Switch {
+                            label: @tr("Priorizar H.264");
+                            checked <=> root.prefer-h264;
+                            enabled: root.video-container == 0 && root.has-ffmpeg;
+                        }
+                    }
+                    Row {
+                        title: @tr("Subtítulos");
+                        subtitle: root.info-state == 2 && root.dl-subtitles.length <= 1 ? @tr("Este vídeo no tiene subtítulos")
+                            : root.has-ffmpeg ? @tr("Incluidos los generados por YouTube") : @tr("Sin ffmpeg solo se pueden guardar aparte");
+                        dimmed: root.dl-subtitles.length <= 1;
+                        DropDown {
+                            label: @tr("Subtítulos");
+                            model: root.dl-subtitles;
+                            current-index <=> root.dl-subtitle-index;
+                            enabled: root.ready && root.dl-subtitles.length > 1;
+                            min-width: 150px;
+                            popup-width: 320px;
+                        }
+                    }
+                    if root.dl-subtitle-index > 0: Row {
+                        title: @tr("Solo los subtítulos");
+                        subtitle: @tr("Archivo .srt aparte, sin descargar el vídeo");
+                        Button {
+                            text: @tr("Guardar .srt");
+                            enabled: root.ready;
+                            clicked => { root.save-subtitles(); }
+                        }
+                    }
+                    Row {
+                        title: @tr("Metadatos y miniatura");
+                        separator: false;
+                        dimmed: !root.has-ffmpeg;
+                        Switch {
+                            label: @tr("Metadatos y miniatura");
+                            checked <=> root.embed-meta;
+                            enabled: root.has-ffmpeg;
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+            }
+            FolderRow {
+                path: root.download-dir;
+                choose => { root.choose-folder(); }
+                open => { root.open-folder(); }
+            }
+            Button {
+                text: @tr("Descargar vídeo");
+                kind: ButtonKind.suggested;
+                pill: true;
+                show-icon: true;
+                icon: Icons.download;
+                enabled: root.ready;
+                clicked => { root.download-video(); }
+            }
+        }
+
+        // --- Audio ---------------------------------------------------------
+        if root.tab == 1: VerticalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+            // Si no cabe (letra grande, ventana baja) las opciones se
+            // desplazan y la carpeta y el botón siguen a la vista.
+            sv1 := ScrollView {
+                max-height: opts1.preferred-height;
+                content-height: opts1.preferred-height;
+                content-width: self.visible-width;
+                // Antes que el hueco de abajo: así sólo se desplaza si no cabe.
+                vertical-stretch: 1000;
+                KeyScroll {
+                    area: ScrollArea.downloads;
+                    content-y <=> sv1.content-y;
+                    content-height: sv1.content-height;
+                    visible-height: sv1.visible-height;
+                }
+                opts1 := BoxedList {
+                    width: sv1.visible-width;
+                    opacity: root.ready ? 1 : 0.6;
+                    Row {
+                        title: @tr("Formato");
+                        DropDown {
+                            label: @tr("Formato de audio");
+                            model: root.audio-formats;
+                            current-index <=> root.audio-format;
+                            enabled: root.ready;
+                            min-width: 190px;
+                        }
+                    }
+                    Row {
+                        title: @tr("Calidad");
+                        dimmed: !root.audio-lossy;
+                        DropDown {
+                            label: @tr("Calidad de audio");
+                            model: root.audio-qualities;
+                            current-index <=> root.audio-quality;
+                            enabled: root.ready && root.audio-lossy;
+                            min-width: 150px;
+                        }
+                    }
+                    Row {
+                        title: @tr("Metadatos y carátula");
+                        separator: false;
+                        dimmed: !root.has-ffmpeg;
+                        Switch {
+                            label: @tr("Metadatos y carátula");
+                            checked <=> root.embed-meta;
+                            enabled: root.has-ffmpeg;
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+            }
+            FolderRow {
+                path: root.download-dir;
+                choose => { root.choose-folder(); }
+                open => { root.open-folder(); }
+            }
+            Button {
+                text: @tr("Descargar audio");
+                kind: ButtonKind.suggested;
+                pill: true;
+                show-icon: true;
+                icon: Icons.download;
+                enabled: root.ready;
+                clicked => { root.download-audio(); }
+            }
+        }
+
+        // --- Formatos ------------------------------------------------------
+        if root.tab == 2: VerticalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+            BoxedList {
+                vertical-stretch: 1;
+                min-height: 160px;
+                if root.formats.length == 0: Text {
+                    text: root.info-state == 1 ? @tr("Cargando formatos…") : @tr("Sin formatos disponibles");
+                    color: Theme.dim-fg;
+                    font-size: Theme.small-size;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                if root.formats.length > 0: Rectangle {
+                    KeyScroll {
+                        area: ScrollArea.downloads;
+                        content-y <=> formats-list.content-y;
+                        content-height: formats-list.content-height;
+                        visible-height: formats-list.visible-height;
+                    }
+                    formats-list := ListView {
+                        for f[i] in root.formats: Rectangle {
+                            height: 54px;
+                            background: i == root.selected-format ? Theme.selection-bg : fta.has-hover ? Theme.flat-hover : #ffffff00;
+                            accessible-role: list-item;
+                            accessible-label: f.title + ", " + f.detail;
+                            accessible-item-selected: i == root.selected-format;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Icon {
+                                        source: f.audio-only ? Icons.audio : Icons.video;
+                                        color: Theme.dim-fg;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text {
+                                        text: f.title;
+                                        color: Theme.window-fg;
+                                        font-size: Theme.font-size;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: f.detail;
+                                        color: Theme.dim-fg;
+                                        font-size: Theme.caption-size;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                y: parent.height - 1px;
+                                height: 1px;
+                                background: Theme.separator;
+                            }
+                            fta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.selected-format = i; }
+                                double-clicked => {
+                                    root.selected-format = i;
+                                    root.download-format(f.id, f.video-only);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.selected-format >= 0 && root.selected-format < root.formats.length && root.formats[root.selected-format].video-only: Text {
+                text: root.has-ffmpeg ? @tr("Formato solo de vídeo: se añadirá la mejor pista de audio.") : @tr("Formato solo de vídeo: sin ffmpeg se descargará sin audio.");
+                color: Theme.dim-fg;
+                font-size: Theme.caption-size;
+                wrap: word-wrap;
+            }
+            FolderRow {
+                path: root.download-dir;
+                choose => { root.choose-folder(); }
+                open => { root.open-folder(); }
+            }
+            Button {
+                text: @tr("Descargar formato");
+                kind: ButtonKind.suggested;
+                pill: true;
+                show-icon: true;
+                icon: Icons.download;
+                enabled: root.ready && root.selected-format >= 0 && root.selected-format < root.formats.length;
+                clicked => {
+                    root.download-format(root.formats[root.selected-format].id, root.formats[root.selected-format].video-only);
+                }
+            }
+        }
+
+        // --- Descargas -----------------------------------------------------
+        if root.tab == 3: VerticalLayout {
+            spacing: 10px;
+            vertical-stretch: 1;
+            if root.downloads.length == 0: StatusPage {
+                vertical-stretch: 1;
+                icon: Icons.download;
+                icon-size: 56px;
+                title: @tr("Sin descargas");
+                text: @tr("Las descargas que inicies aparecerán aquí.");
+            }
+            if root.downloads.length > 0: Rectangle {
+                vertical-stretch: 1;
+                KeyScroll {
+                    area: ScrollArea.downloads;
+                    content-y <=> downloads-list.content-y;
+                    content-height: downloads-list.content-height;
+                    visible-height: downloads-list.visible-height;
+                }
+                downloads-list := ListView {
+                    for d in root.downloads: VerticalLayout {
+                        padding-bottom: 8px;
+                        Rectangle {
+                            border-radius: Theme.radius-large;
+                            background: Theme.card-bg;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Icon {
+                                            source: d.state == 3 ? Icons.check : d.state == 4 ? Icons.error : d.is-audio ? Icons.audio : Icons.video;
+                                            color: d.state == 3 ? Theme.success : d.state == 4 ? Theme.error : Theme.dim-fg;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 2px;
+                                        horizontal-stretch: 1;
+                                        Text {
+                                            text: d.title;
+                                            color: Theme.window-fg;
+                                            font-size: Theme.font-size;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: d.summary;
+                                            color: Theme.dim-fg;
+                                            font-size: Theme.caption-size;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    if d.state <= 2: Button {
+                                        kind: ButtonKind.flat;
+                                        circular: true;
+                                        show-icon: true;
+                                        icon: Icons.stop;
+                                        tooltip: @tr("Cancelar");
+                                        clicked => { root.cancel-download(d.id); }
+                                    }
+                                    if d.state == 3: Button {
+                                        kind: ButtonKind.flat;
+                                        circular: true;
+                                        show-icon: true;
+                                        icon: Icons.open;
+                                        tooltip: @tr("Abrir");
+                                        clicked => { root.open-download(d.id); }
+                                    }
+                                    if d.state == 3: Button {
+                                        kind: ButtonKind.flat;
+                                        circular: true;
+                                        show-icon: true;
+                                        icon: Icons.folder-open;
+                                        tooltip: @tr("Mostrar en la carpeta");
+                                        clicked => { root.reveal-download(d.id); }
+                                    }
+                                    if d.state >= 3: Button {
+                                        kind: ButtonKind.flat;
+                                        circular: true;
+                                        show-icon: true;
+                                        icon: Icons.close;
+                                        tooltip: @tr("Quitar de la lista");
+                                        clicked => { root.remove-download(d.id); }
+                                    }
+                                }
+                                if d.state <= 2: ProgressBar {
+                                    progress: d.progress;
+                                    indeterminate: d.indeterminate;
+                                }
+                                Text {
+                                    text: d.status;
+                                    color: d.state == 4 ? Theme.error : Theme.dim-fg;
+                                    font-size: Theme.caption-size;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.downloads.length > 0: HorizontalLayout {
+                alignment: center;
+                spacing: 16px;
+                Button {
+                    text: @tr("Abrir carpeta");
+                    kind: ButtonKind.flat;
+                    show-icon: true;
+                    icon: Icons.folder-open;
+                    clicked => { root.open-folder(); }
+                }
+                Button {
+                    text: @tr("Limpiar terminadas");
+                    kind: ButtonKind.flat;
+                    show-icon: true;
+                    icon: Icons.trash;
+                    clicked => { root.clear-downloads(); }
+                }
+            }
+        }
+    }
+    }
+}

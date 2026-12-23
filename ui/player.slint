@@ -1,0 +1,537 @@
+// Área de reproducción: fotograma de mpv + controles superpuestos.
+
+import { Theme, Icons } from "theme.slint";
+import { Button, ButtonKind, Icon, Spinner, Slider, DropDown, StatusPage, Chapter } from "widgets.slint";
+
+// Fotograma de la vista previa de la barra: un trozo (en píxeles) de una
+// hoja de storyboard.
+export struct SeekFrame {
+    sheet: image,
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+}
+
+global TimeFormat {
+    public pure function format(t: float) -> string {
+        let s = floor(max(0, t));
+        let h = floor(s / 3600);
+        let m = floor(mod(s, 3600) / 60);
+        let sec = mod(s, 60);
+        if h > 0 {
+            return h + ":" + (m < 10 ? "0" : "") + m + ":" + (sec < 10 ? "0" : "") + sec;
+        }
+        return m + ":" + (sec < 10 ? "0" : "") + sec;
+    }
+}
+
+export component PlayerView inherits Rectangle {
+    in property <image> frame;
+    in property <bool> has-media;
+    in property <bool> video-ready: true;
+    in property <[Chapter]> chapters;
+    pure callback chapter-at(float) -> string;
+    // Miniatura mientras carga el vídeo.
+    in property <image> poster;
+    // Fotograma bajo el puntero en la barra (vacío si el vídeo no tiene).
+    in property <SeekFrame> seek-frame;
+    callback seek-hover(float);
+    in property <bool> loading;
+    in property <string> error-text;
+    /// El error se arregla iniciando sesión (YouTube pide confirmar que no
+    /// se es un robot).
+    in property <bool> offer-sign-in;
+    in property <string> media-title;
+    in property <bool> paused;
+    in property <float> position;
+    in property <float> duration;
+    in property <float> cache-end: -1;
+    in property <float> volume: 80;
+    in property <bool> muted;
+    in property <bool> fullscreen;
+    in property <[string]> qualities;
+    in-out property <int> quality-index;
+    in property <[string]> speeds;
+    in-out property <int> speed-index;
+    in property <[string]> subtitles;
+    in-out property <int> subtitle-index;
+    in property <string> subtitle-short;
+    out property <bool> controls-visible: root.has-media && (root.paused || root.reveal || seek.dragging || vol.dragging || root.bar-hovered);
+    property <bool> bar-hovered: bar-ta.has-hover || seek.hovered || vol.hovered || play-btn.has-hover || back-btn.has-hover
+        || fwd-btn.has-hover || mute-btn.has-hover || speed-dd.has-hover || quality-dd.has-hover || subs-dd.has-hover || fs-btn.has-hover;
+
+    callback toggle-pause();
+    callback seek-to(float);
+    callback seek-relative(float);
+    callback set-volume(float);
+    callback toggle-mute();
+    callback toggle-fullscreen();
+    callback set-quality(int);
+    callback set-speed(int);
+    callback set-subtitle(int);
+    public function open-subtitles() { subs-dd.open(); }
+    // Fracción de la altura que tapa la barra de controles, para subir los
+    // subtítulos mientras se ve (0 cuando está oculta).
+    callback subtitle-lift(float);
+    property <float> sub-lift: root.controls-visible ? 100px / max(root.height, 1px) : 0;
+    changed sub-lift => { root.subtitle-lift(root.sub-lift); }
+    callback retry();
+    /// Directo con línea temporal (posición y duración son las suyas).
+    in property <bool> live-dvr;
+    /// Distancia al final a la que aún se está «en vivo».
+    in property <float> live-margin;
+    callback go-live();
+    callback sign-in();
+    callback clicked();
+
+    // Shorts: se pasan con la rueda, los botones laterales o Re Pág/Av Pág.
+    in property <bool> short-mode;
+    in property <bool> short-has-prev;
+    in property <bool> short-has-next;
+    callback step-short(int);
+
+    property <bool> reveal: true;
+
+    public function poke() {
+        root.reveal = true;
+        hide-timer.running = true;
+        hide-timer.restart();
+    }
+
+    background: root.has-media ? #000000 : Theme.window-bg;
+    clip: true;
+
+    hide-timer := Timer {
+        interval: 2500ms;
+        running: false;
+        triggered => {
+            if !root.paused && !root.bar-hovered {
+                root.reveal = false;
+                self.running = false;
+            }
+        }
+    }
+
+    wheel-pause := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => { self.running = false; }
+    }
+
+    changed position => {
+        if !seek.dragging {
+            seek.value = root.position;
+        }
+    }
+    changed volume => {
+        if !vol.dragging {
+            vol.value = root.volume;
+        }
+    }
+    changed has-media => {
+        if root.has-media {
+            root.poke();
+        }
+    }
+    changed paused => { root.poke(); }
+    init => {
+        vol.value = root.volume;
+    }
+
+    if root.has-media && !root.video-ready && root.poster.width > 0: Image {
+        width: 100%;
+        height: 100%;
+        source: root.poster;
+        image-fit: contain;
+        accessible-role: none;
+    }
+    if root.has-media && root.video-ready: Image {
+        width: 100%;
+        height: 100%;
+        source: root.frame;
+        image-fit: fill;
+        accessible-role: none;
+    }
+
+    if !root.has-media: StatusPage {
+        // Su ancho, no el del título (si no, éste no se parte en líneas).
+        width: parent.width;
+        height: parent.height;
+        icon: Icons.display;
+        title: @tr("Ningún vídeo abierto");
+        text: @tr("Busca en YouTube o pega un enlace en la barra superior.");
+    }
+
+    video-ta := TouchArea {
+        mouse-cursor: root.has-media && !root.controls-visible && root.fullscreen ? MouseCursor.none : MouseCursor.default;
+        changed mouse-x => { root.poke(); }
+        changed mouse-y => { root.poke(); }
+        clicked => {
+            root.clicked();
+            if root.has-media {
+                root.toggle-pause();
+            }
+        }
+        double-clicked => {
+            if root.has-media {
+                root.toggle-fullscreen();
+            }
+        }
+        scroll-event(e) => {
+            if root.short-mode && e.delta-y != 0 {
+                // Un Short por gesto, aunque la rueda dé varios pasos.
+                if !wheel-pause.running {
+                    wheel-pause.running = true;
+                    root.step-short(e.delta-y > 0 ? -1 : 1);
+                }
+                return accept;
+            }
+            if root.has-media && e.delta-y != 0 {
+                root.set-volume(max(0, min(100, root.volume + (e.delta-y > 0 ? 5 : -5))));
+                root.poke();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // Sólo si la espera se alarga: casi siempre empieza antes (con la
+    // miniatura de fondo), y un círculo que aparece y se va molesta.
+    if root.has-media && root.loading && root.error-text == "": Rectangle {
+        property <bool> waited;
+        init => { self.waited = true; }
+        opacity: self.waited ? 1 : 0;
+        animate opacity { delay: 700ms; duration: 200ms; }
+        width: 72px;
+        height: 72px;
+        border-radius: 36px;
+        background: #00000099;
+        Spinner {
+            width: 36px;
+            height: 36px;
+            color: #ffffff;
+        }
+    }
+
+    if root.has-media && root.error-text != "": Rectangle {
+        background: #000000cc;
+        VerticalLayout {
+            alignment: center;
+            spacing: 12px;
+            padding: 32px;
+            HorizontalLayout {
+                alignment: center;
+                Icon {
+                    source: Icons.error;
+                    width: 48px;
+                    height: 48px;
+                    color: Theme.error;
+                }
+            }
+            Text {
+                text: @tr("No se pudo reproducir el vídeo");
+                color: #ffffff;
+                font-size: Theme.title-size;
+                font-weight: 700;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: root.error-text;
+                color: #ffffffb0;
+                font-size: Theme.small-size;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                if root.offer-sign-in: Button {
+                    text: @tr("Iniciar sesión");
+                    kind: ButtonKind.osd;
+                    show-icon: true;
+                    icon: Icons.avatar;
+                    clicked => { root.sign-in(); }
+                }
+                Button {
+                    text: @tr("Reintentar");
+                    kind: ButtonKind.osd;
+                    show-icon: true;
+                    icon: Icons.refresh;
+                    clicked => { root.retry(); }
+                }
+            }
+        }
+    }
+
+    if root.short-mode && root.has-media: VerticalLayout {
+        x: parent.width - self.width - 18px;
+        y: (parent.height - self.height) / 2;
+        width: 44px;
+        height: self.preferred-height;
+        spacing: 12px;
+        for step in [-1, 1]: Button {
+            kind: ButtonKind.osd;
+            solid: true;
+            circular: true;
+            min-height: 44px;
+            show-icon: true;
+            icon: step < 0 ? Icons.up : Icons.down;
+            enabled: step < 0 ? root.short-has-prev : root.short-has-next;
+            tooltip: step < 0 ? @tr("Short anterior (Re Pág)") : @tr("Short siguiente (Av Pág)");
+            clicked => { root.step-short(step); }
+        }
+    }
+
+    // Título en pantalla completa.
+    if root.fullscreen && root.controls-visible: Rectangle {
+        y: 0;
+        height: 72px;
+        background: @linear-gradient(180deg, #000000b0 0%, #00000000 100%);
+        Text {
+            x: 24px;
+            y: 18px;
+            width: parent.width - 48px;
+            text: root.media-title;
+            color: #ffffff;
+            font-size: Theme.title-size;
+            font-weight: 700;
+            overflow: elide;
+        }
+    }
+
+    // Barra de controles.
+    bar := Rectangle {
+        y: parent.height - self.height;
+        height: 104px;
+        opacity: root.controls-visible ? 1 : 0;
+        // Oculta del todo (no sólo transparente): si no, se volvería a dibujar
+        // cada vez que avanza el tiempo.
+        visible: root.has-media && (root.controls-visible || self.opacity > 0);
+        animate opacity { duration: 180ms; }
+        background: @linear-gradient(180deg, #00000000 0%, #00000099 45%, #000000cc 100%);
+
+        bar-ta := TouchArea {
+            changed mouse-x => { root.poke(); }
+        }
+
+        VerticalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-bottom: 8px;
+            padding-top: 30px;
+            spacing: 2px;
+
+            seek := Slider {
+                label: @tr("Posición");
+                chapters: root.chapters;
+                minimum: 0;
+                maximum: max(1, root.duration);
+                buffered: root.cache-end;
+                enabled: root.duration > 0;
+                trough-color: #ffffff40;
+                knob-always: false;
+                height: 22px;
+                released(v) => { root.seek-to(v); }
+                changed hover-value => {
+                    if self.hovered {
+                        root.seek-hover(self.hover-value);
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 4px;
+                height: 40px;
+                play-btn := Button {
+                    kind: ButtonKind.osd;
+                    circular: true;
+                    show-icon: true;
+                    icon: root.paused ? Icons.play : Icons.pause;
+                    tooltip: root.paused ? @tr("Reproducir (Espacio)") : @tr("Pausa (Espacio)");
+                    clicked => { root.toggle-pause(); }
+                }
+                back-btn := Button {
+                    kind: ButtonKind.osd;
+                    circular: true;
+                    show-icon: true;
+                    icon: Icons.seek-backward;
+                    tooltip: @tr("Retroceder 10 s (J)");
+                    clicked => { root.seek-relative(-10); }
+                }
+                fwd-btn := Button {
+                    kind: ButtonKind.osd;
+                    circular: true;
+                    show-icon: true;
+                    icon: Icons.seek-forward;
+                    tooltip: @tr("Avanzar 10 s (L)");
+                    clicked => { root.seek-relative(10); }
+                }
+                mute-btn := Button {
+                    kind: ButtonKind.osd;
+                    circular: true;
+                    show-icon: true;
+                    icon: root.muted || root.volume <= 0 ? Icons.volume-muted
+                        : root.volume < 34 ? Icons.volume-low
+                        : root.volume < 67 ? Icons.volume-medium : Icons.volume-high;
+                    tooltip: root.muted ? @tr("Activar sonido (M)") : @tr("Silenciar (M)");
+                    clicked => { root.toggle-mute(); }
+                }
+                vol := Slider {
+                    label: @tr("Volumen");
+                    visible: root.width > 600px;
+                    width: self.visible ? 96px : 0px;
+                    minimum: 0;
+                    maximum: 100;
+                    trough-color: #ffffff40;
+                    fill-color: root.muted ? #ffffff60 : #ffffff;
+                    moved(v) => { root.set-volume(v); }
+                    scrolled(d) => { root.set-volume(max(0, min(100, root.volume + d * 5))); }
+                }
+                Text {
+                    text: TimeFormat.format(seek.dragging ? seek.value : root.position) + " / " + TimeFormat.format(root.duration);
+                    color: #ffffff;
+                    font-size: Theme.small-size;
+                    vertical-alignment: center;
+                    horizontal-stretch: 0;
+                    overflow: elide;
+                }
+                // Como en YouTube: rojo en vivo; si no, lleva al momento en vivo.
+                if root.live-dvr: live-badge := Rectangle {
+                    property <bool> at-edge: root.duration - (seek.dragging ? seek.value : root.position) <= root.live-margin;
+                    width: live-row.preferred-width;
+                    horizontal-stretch: 0;
+                    border-radius: 4px;
+                    background: live-ta.has-hover && !self.at-edge ? #ffffff26 : transparent;
+                    live-row := HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                background: live-badge.at-edge ? #ff3b30 : #ffffff80;
+                            }
+                        }
+                        Text {
+                            text: @tr("EN DIRECTO");
+                            color: #ffffff;
+                            font-size: Theme.small-size;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    live-ta := TouchArea {
+                        mouse-cursor: live-badge.at-edge ? MouseCursor.default : MouseCursor.pointer;
+                        clicked => {
+                            if !live-badge.at-edge {
+                                root.go-live();
+                            }
+                        }
+                    }
+                }
+                // Capítulo actual, en lo que dejen libre los demás controles.
+                Rectangle {
+                    horizontal-stretch: 1;
+                    if root.chapters.length > 0: Text {
+                        x: 10px;
+                        width: max(0px, parent.width - 20px);
+                        height: 100%;
+                        text: root.chapter-at(seek.dragging ? seek.value : root.position);
+                        color: #ffffffcc;
+                        font-size: Theme.small-size;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                subs-dd := DropDown {
+                    osd: true;
+                    label: @tr("Subtítulos");
+                    visible: root.subtitles.length > 1 && root.width > 420px;
+                    model: root.subtitles;
+                    current-index <=> root.subtitle-index;
+                    display-text: root.subtitle-short;
+                    popup-width: 320px;
+                    min-width: self.visible ? 74px : 0px;
+                    max-width: self.visible ? 160px : 0px;
+                    selected(i) => { root.set-subtitle(i); }
+                }
+                speed-dd := DropDown {
+                    osd: true;
+                    label: @tr("Velocidad");
+                    visible: root.width > 520px;
+                    model: root.speeds;
+                    current-index <=> root.speed-index;
+                    min-width: self.visible ? 64px : 0px;
+                    max-width: self.visible ? 100px : 0px;
+                    selected(i) => { root.set-speed(i); }
+                }
+                quality-dd := DropDown {
+                    osd: true;
+                    label: @tr("Calidad de reproducción");
+                    model: root.qualities;
+                    current-index <=> root.quality-index;
+                    min-width: 124px;
+                    popup-width: 200px;
+                    selected(i) => { root.set-quality(i); }
+                }
+                fs-btn := Button {
+                    kind: ButtonKind.osd;
+                    circular: true;
+                    show-icon: true;
+                    icon: root.fullscreen ? Icons.restore : Icons.fullscreen;
+                    tooltip: root.fullscreen ? @tr("Salir de pantalla completa (F)") : @tr("Pantalla completa (F)");
+                    clicked => { root.toggle-fullscreen(); }
+                }
+            }
+        }
+
+        // Tiempo bajo el puntero al pasar sobre la barra de progreso.
+        // Con storyboard, encima el fotograma de ese momento (como YouTube).
+        if seek.hovered && root.duration > 0: tip := Rectangle {
+            property <bool> has-frame: root.seek-frame.sheet.width > 0 && root.seek-frame.width > 0;
+            property <length> frame-w: self.has-frame ? 176px : 0px;
+            property <length> frame-h: self.has-frame ? self.frame-w * root.seek-frame.height / root.seek-frame.width : 0px;
+            x: max(0px, min(parent.width - self.width, seek.x + seek.hover-x - self.width / 2));
+            y: seek.y - self.height - 2px;
+            width: max(self.frame-w + 8px, min(320px, hover-text.preferred-width + 14px));
+            height: self.has-frame ? self.frame-h + 30px : 22px;
+            border-radius: self.has-frame ? 7px : 4px;
+            background: #000000d0;
+            if tip.has-frame: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 4px;
+                width: tip.frame-w;
+                height: tip.frame-h;
+                border-radius: 4px;
+                clip: true;
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.seek-frame.sheet;
+                    source-clip-x: root.seek-frame.x;
+                    source-clip-y: root.seek-frame.y;
+                    source-clip-width: root.seek-frame.width;
+                    source-clip-height: root.seek-frame.height;
+                    image-fit: fill;
+                }
+            }
+            hover-text := Text {
+                property <string> chapter: root.chapters.length > 0 ? root.chapter-at(seek.hover-value) : "";
+                x: 7px;
+                y: parent.height - 22px;
+                width: parent.width - 14px;
+                height: 22px;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+                overflow: elide;
+                text: TimeFormat.format(seek.hover-value) + (self.chapter != "" ? " · " + self.chapter : "");
+                color: #ffffff;
+                font-size: Theme.caption-size;
+            }
+        }
+    }
+}

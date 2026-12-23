@@ -1,0 +1,92 @@
+// Paleta y recursos alimentados desde la configuración GTK del escritorio
+// (ver src/gtk_theme.rs). Los valores por defecto replican Adwaita oscuro.
+
+export global Theme {
+    in property <bool> dark: true;
+    in property <color> window-bg: #222226;
+    in property <color> window-fg: #ffffff;
+    in property <color> view-bg: #1d1d20;
+    in property <color> headerbar-bg: #2e2e32;
+    in property <color> accent-bg: #3584e4;
+    in property <color> accent-fg: #ffffff;
+    in property <color> accent: #78aeed;
+    in property <color> border: #ffffff26;
+    in property <color> error: #ff938c;
+    in property <color> warning: #ffc252;
+    in property <color> success: #78e9ab;
+    in property <string> font-family: "";
+    in property <length> font-size: 14.6px;
+
+    out property <color> dim-fg: window-fg.with-alpha(0.65);
+    out property <color> faint-fg: window-fg.with-alpha(0.42);
+    out property <color> button-bg: window-fg.with-alpha(0.10);
+    out property <color> button-hover: window-fg.with-alpha(0.15);
+    out property <color> button-active: window-fg.with-alpha(0.28);
+    out property <color> flat-hover: window-fg.with-alpha(0.07);
+    out property <color> flat-active: window-fg.with-alpha(0.16);
+    out property <color> card-bg: dark ? window-fg.with-alpha(0.05) : view-bg;
+    out property <color> card-border: window-fg.with-alpha(dark ? 0.06 : 0.10);
+    out property <color> separator: window-fg.with-alpha(0.12);
+    out property <color> entry-bg: window-fg.with-alpha(0.08);
+    out property <color> trough: window-fg.with-alpha(0.16);
+    out property <color> popover-bg: dark ? headerbar-bg : view-bg;
+    out property <color> selection-bg: accent-bg.with-alpha(0.35);
+    out property <color> osd-fg: #ffffff;
+    out property <length> radius: 6px;
+    out property <length> radius-large: 12px;
+    out property <length> small-size: font-size * 0.86;
+    out property <length> caption-size: font-size * 0.78;
+    out property <length> title-size: font-size * 1.2;
+    out property <length> large-title-size: font-size * 1.6;
+}
+
+// Iconos simbólicos. Por defecto se usan los de Adwaita incluidos en la app;
+// si el tema de iconos GTK del usuario tiene su propia versión, se sustituyen.
+export global Icons {
+    in property <image> play: @image-url("icons/media-playback-start-symbolic.svg");
+    in property <image> pause: @image-url("icons/media-playback-pause-symbolic.svg");
+    in property <image> seek-backward: @image-url("icons/media-seek-backward-symbolic.svg");
+    in property <image> seek-forward: @image-url("icons/media-seek-forward-symbolic.svg");
+    in property <image> volume-high: @image-url("icons/audio-volume-high-symbolic.svg");
+    in property <image> volume-medium: @image-url("icons/audio-volume-medium-symbolic.svg");
+    in property <image> volume-low: @image-url("icons/audio-volume-low-symbolic.svg");
+    in property <image> volume-muted: @image-url("icons/audio-volume-muted-symbolic.svg");
+    in property <image> fullscreen: @image-url("icons/view-fullscreen-symbolic.svg");
+    in property <image> restore: @image-url("icons/view-restore-symbolic.svg");
+    in property <image> download: @image-url("icons/folder-download-symbolic.svg");
+    in property <image> folder: @image-url("icons/folder-symbolic.svg");
+    in property <image> folder-open: @image-url("icons/folder-open-symbolic.svg");
+    in property <image> paste: @image-url("icons/edit-paste-symbolic.svg");
+    in property <image> menu: @image-url("icons/open-menu-symbolic.svg");
+    in property <image> stop: @image-url("icons/process-stop-symbolic.svg");
+    in property <image> close: @image-url("icons/window-close-symbolic.svg");
+    in property <image> trash: @image-url("icons/user-trash-symbolic.svg");
+    in property <image> check: @image-url("icons/object-select-symbolic.svg");
+    in property <image> error: @image-url("icons/dialog-error-symbolic.svg");
+    in property <image> warning: @image-url("icons/dialog-warning-symbolic.svg");
+    in property <image> info: @image-url("icons/dialog-information-symbolic.svg");
+    in property <image> video: @image-url("icons/video-x-generic-symbolic.svg");
+    in property <image> subtitles: @image-url("icons/media-view-subtitles-symbolic.svg");
+    in property <image> audio: @image-url("icons/audio-x-generic-symbolic.svg");
+    in property <image> open: @image-url("icons/document-open-symbolic.svg");
+    in property <image> refresh: @image-url("icons/view-refresh-symbolic.svg");
+    in property <image> display: @image-url("icons/video-display-symbolic.svg");
+    in property <image> expand: @image-url("icons/pan-down-symbolic.svg");
+    in property <image> working: @image-url("icons/process-working-symbolic.svg");
+    in property <image> back: @image-url("icons/go-previous-symbolic.svg");
+    in property <image> home: @image-url("icons/go-home-symbolic.svg");
+    in property <image> search: @image-url("icons/system-search-symbolic.svg");
+    in property <image> avatar: @image-url("icons/avatar-default-symbolic.svg");
+    in property <image> starred: @image-url("icons/starred-symbolic.svg");
+    in property <image> non-starred: @image-url("icons/non-starred-symbolic.svg");
+    in property <image> related: @image-url("icons/view-list-bullet-symbolic.svg");
+    in property <image> up: @image-url("icons/go-up-symbolic.svg");
+    in property <image> down: @image-url("icons/go-down-symbolic.svg");
+    in property <image> plus: @image-url("icons/list-add-symbolic.svg");
+    in property <image> minus: @image-url("icons/list-remove-symbolic.svg");
+    in property <image> history: @image-url("icons/document-open-recent-symbolic.svg");
+    in property <image> sidebar: @image-url("icons/sidebar-show-symbolic.svg");
+    // Propio (los temas no tienen uno para los Shorts).
+    in property <image> shorts: @image-url("icons/shorts-symbolic.svg");
+    in property <image> offline: @image-url("icons/network-offline-symbolic.svg");
+}

@@ -1,0 +1,354 @@
+// Panel lateral del vídeo: canal, descripción y vídeos relacionados.
+
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Button, ButtonKind, StatusPage, Avatar, FollowButton, LoadingPill, HoverIntent, KeyScroll, ScrollArea, ScrollZone } from "widgets.slint";
+import { Card, Thumbnail } from "browse.slint";
+
+component CompactCard inherits Rectangle {
+    in property <Card> card;
+    callback activated();
+    callback hover-intent();
+    callback hover-end();
+    in property <image> preview;
+
+    // Ancho disponible; la miniatura crece con el panel.
+    in property <length> avail;
+    property <length> thumb-w: max(120px, min(300px, root.avail * 0.46));
+    // Con letra grande el texto puede ser más alto que la miniatura.
+    height: max(root.thumb-w * 9 / 16, info.preferred-height);
+    accessible-role: button;
+    accessible-label: root.card.title;
+    accessible-action-default => { root.activated(); }
+
+    Rectangle {
+        x: -6px;
+        y: -4px;
+        width: parent.width + 12px;
+        height: parent.height + 8px;
+        border-radius: 10px;
+        background: ta.has-hover ? Theme.flat-hover : #ffffff00;
+    }
+    HoverIntent {
+        hovered: ta.has-hover;
+        intent => { root.hover-intent(); }
+        left => { root.hover-end(); }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.activated(); }
+    }
+    // Alto de una línea de cada letra, para recortar en dos líneas enteras.
+    title-line := Text {
+        text: "X";
+        font-size: Theme.small-size;
+        font-weight: 600;
+        visible: false;
+    }
+    meta-line := Text {
+        text: "X";
+        font-size: Theme.caption-size;
+        visible: false;
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            alignment: start;
+            Thumbnail {
+                card: root.card;
+                preview: root.preview;
+                width: root.thumb-w;
+                height: root.thumb-w * 9 / 16;
+                border-radius: 8px;
+            }
+        }
+        info := VerticalLayout {
+            spacing: 2px;
+            alignment: start;
+            Text {
+                text: root.card.title;
+                color: Theme.window-fg;
+                font-size: Theme.small-size;
+                font-weight: 600;
+                wrap: word-wrap;
+                overflow: elide;
+                height: min(self.preferred-height, 2 * title-line.preferred-height);
+            }
+            if root.card.channel != "": Text {
+                text: root.card.channel;
+                color: Theme.dim-fg;
+                font-size: Theme.caption-size;
+                overflow: elide;
+            }
+            if root.card.meta != "": Text {
+                text: root.card.meta;
+                color: Theme.dim-fg;
+                font-size: Theme.caption-size;
+                wrap: word-wrap;
+                overflow: elide;
+                height: min(self.preferred-height, 2 * meta-line.preferred-height);
+            }
+        }
+    }
+}
+
+export component RelatedPanel inherits Rectangle {
+    callback hover-end();
+    // Vista previa: tarjeta que la muestra (-1: ninguna) y su fotograma.
+    in property <int> preview-index: -1;
+    in property <image> preview-frame;
+    in property <int> state; // 0 sin vídeo · 1 cargando · 2 listo · 3 error
+    in property <string> error-text;
+    in property <bool> offline;
+    in property <string> title;
+    in property <string> channel;
+    in property <string> subscribers;
+    in property <image> avatar;
+    in property <string> meta;
+    in property <styled-text> description;
+    in property <bool> has-description;
+    // Enlace a un momento del vídeo («t:83»).
+    callback timestamp-clicked(string);
+    in property <bool> can-follow;
+    in property <bool> following;
+    in property <[Card]> items;
+    in property <bool> loading-more;
+    in property <bool> has-more;
+
+    callback open(int);
+    callback hover(int);
+    // Cabecera y tarjetas (ver `Rows` en nav.rs).
+    in property <[int]> rows;
+    callback open-channel();
+    callback toggle-follow();
+    callback load-more();
+    callback retry();
+    callback visible-cards(int, int);
+
+    // Aproximado: la cabecera (título, canal, descripción) cuenta como tarjetas.
+    property <length> row-h: max(120px, min(300px, (root.width - 28px) * 0.46)) * 9 / 16 + 10px;
+    property <int> first-card: max(0, floor((-list.content-y - head-h) / root.row-h));
+    property <int> end-card: root.first-card + ceil(list.visible-height / root.row-h) + 1;
+    property <length> head-h: 240px;
+    changed first-card => { root.visible-cards(root.first-card, root.end-card); }
+    changed end-card => { root.visible-cards(root.first-card, root.end-card); }
+
+    property <bool> expanded;
+    // Vídeo nuevo: descripción plegada y la lista arriba del todo.
+    changed title => {
+        root.expanded = false;
+        list.content-y = 0;
+    }
+
+    function check-more() {
+        if root.has-more && !root.loading-more && root.state == 2
+            && list.content-height + list.content-y < list.visible-height + 800px {
+            root.load-more();
+        }
+    }
+    changed has-more => { root.check-more(); }
+    changed loading-more => { root.check-more(); }
+
+    background: Theme.window-bg;
+
+    KeyScroll {
+        area: ScrollArea.related;
+        content-y <=> list.content-y;
+        content-height: list.content-height;
+        visible-height: list.visible-height;
+    }
+    ScrollZone {
+        area: ScrollArea.related;
+        list := ListView {
+            visible: root.state == 2;
+            changed content-y => { root.check-more(); }
+            changed content-height => { root.check-more(); }
+            for i in root.rows: VerticalLayout {
+                padding-bottom: i == 0 ? 4px : 10px;
+
+                // Márgenes con posición y ancho fijos, no con «padding»: con él,
+                // Slint mide el texto que se parte en líneas como si tuviera el
+                // ancho entero, se queda corto de alto y tapa lo de debajo.
+                if i == 0: Rectangle {
+                    height: head.preferred-height;
+                    head := VerticalLayout {
+                        x: 14px;
+                        width: parent.width - 28px;
+                        padding-top: 14px;
+                        spacing: 12px;
+                        Text {
+                            text: root.title;
+                            color: Theme.window-fg;
+                            font-size: Theme.title-size;
+                            font-weight: 700;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Avatar {
+                                width: 40px;
+                                source: root.avatar;
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.open-channel(); }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 1px;
+                                horizontal-stretch: 1;
+                                Rectangle {
+                                    height: name.preferred-height;
+                                    name := Text {
+                                        width: 100%;
+                                        text: root.channel;
+                                        color: Theme.window-fg;
+                                        font-size: Theme.font-size;
+                                        font-weight: 700;
+                                        overflow: elide;
+                                    }
+                                    TouchArea {
+                                        width: min(parent.width, name.preferred-width);
+                                        x: 0;
+                                        mouse-cursor: pointer;
+                                        clicked => { root.open-channel(); }
+                                    }
+                                }
+                                if root.subscribers != "": Text {
+                                    text: root.subscribers;
+                                    color: Theme.dim-fg;
+                                    font-size: Theme.caption-size;
+                                    overflow: elide;
+                                }
+                            }
+                            if root.can-follow: VerticalLayout {
+                                alignment: center;
+                                FollowButton {
+                                    following: root.following;
+                                    clicked => { root.toggle-follow(); }
+                                }
+                            }
+                        }
+                        if root.meta != "" || root.has-description: Rectangle {
+                            // Con dos hijos (el de medir y el layout) la altura no se
+                            // hereda sola: sin esto la tarjeta tapa lo de debajo.
+                            height: desc-card.preferred-height + 24px;
+                            border-radius: Theme.radius-large;
+                            background: Theme.card-bg;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            // Medidas fuera del layout: la altura de la descripción entera
+                            // (un texto que recorta con «…» mide cada párrafo como una sola
+                            // línea, y la tarjeta se quedaba corta) y la de cuatro líneas,
+                            // para recortarla en líneas enteras.
+                            full := StyledText {
+                                text: root.description;
+                                width: desc-card.width;
+                                default-font-size: Theme.small-size;
+                                visible: false;
+                            }
+                            four-lines := Text {
+                                text: "X\nX\nX\nX";
+                                font-size: Theme.small-size;
+                                visible: false;
+                            }
+                            // Margen con posición y ancho fijos, no con «padding»: con él,
+                            // Slint medía el texto como si fuera más ancho y la tarjeta
+                            // se quedaba corta.
+                            desc-card := VerticalLayout {
+                                x: 12px;
+                                y: 12px;
+                                width: parent.width - 24px;
+                                // Sin esto ocupa todo el alto de la tarjeta (24 px más que
+                                // su contenido): el sobrante separaba la descripción de la
+                                // línea de arriba y la sacaba por abajo.
+                                height: self.preferred-height;
+                                spacing: 6px;
+                                if root.meta != "": Text {
+                                    text: root.meta;
+                                    color: Theme.window-fg;
+                                    font-size: Theme.small-size;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                }
+                                desc := StyledText {
+                                    visible: root.has-description;
+                                    text: root.description;
+                                    default-color: Theme.dim-fg;
+                                    default-font-size: Theme.small-size;
+                                    link-color: Theme.accent;
+                                    link-clicked(link) => { root.timestamp-clicked(link); }
+                                    max-lines: root.expanded ? 0 : 4;
+                                    vertical-alignment: top;
+                                    height: !root.has-description ? 0px : root.expanded ? full.preferred-height : min(full.preferred-height, four-lines.preferred-height);
+                                }
+                                // Enlace alineado con el texto (un botón plano lo desplazaría).
+                                if root.has-description && (root.expanded || full.preferred-height > four-lines.preferred-height + 1px): HorizontalLayout {
+                                    alignment: start;
+                                    more := Text {
+                                        text: root.expanded ? @tr("Mostrar menos") : @tr("Mostrar más");
+                                        color: more-area.has-hover ? Theme.window-fg : Theme.accent;
+                                        font-size: Theme.small-size;
+                                        font-weight: 600;
+                                        more-area := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.expanded = !root.expanded; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Text {
+                            text: root.items.length > 0 ? @tr("A continuación") : "";
+                            color: Theme.window-fg;
+                            font-size: Theme.font-size;
+                            font-weight: 700;
+                        }
+                    }
+                }
+
+                if i > 0: Rectangle {
+                    height: compact.height;
+                    compact := CompactCard {
+                        x: 14px;
+                        width: parent.width - 28px;
+                        avail: self.width;
+                        card: root.items[i - 1];
+                        activated => { root.open(i - 1); }
+                        hover-intent => { root.hover(i - 1); }
+                        hover-end => { root.hover-end(); }
+                        preview: i - 1 == root.preview-index ? root.preview-frame : @image-url("");
+                    }
+                }
+            }
+        }
+    }
+
+    if root.state == 0: StatusPage {
+        // Su ancho, no el del título (si no, éste no se parte en líneas).
+        width: parent.width;
+        height: parent.height;
+        icon: Icons.related;
+        title: @tr("Sin vídeo");
+        text: @tr("Abre un vídeo para ver aquí su canal y vídeos relacionados.");
+    }
+    if root.state == 1: StatusPage {
+        // Su ancho, no el del título (si no, éste no se parte en líneas).
+        width: parent.width;
+        height: parent.height;
+        busy: true;
+    }
+    if root.state == 3: StatusPage {
+        // Su ancho, no el del título (si no, éste no se parte en líneas).
+        width: parent.width;
+        height: parent.height;
+        icon: root.offline ? Icons.offline : Icons.error;
+        title: root.offline ? @tr("Sin conexión a Internet") : @tr("No se pudieron cargar los relacionados");
+        text: root.offline ? @tr("El canal y los vídeos relacionados aparecerán cuando vuelva la conexión.") : root.error-text;
+        button-text: @tr("Reintentar");
+        activated => { root.retry(); }
+    }
+    if root.loading-more: LoadingPill {
+        y: parent.height - self.height - 12px;
+    }
+}

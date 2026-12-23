@@ -1,0 +1,1064 @@
+// Widgets con aspecto GTK 4 / libadwaita que siguen la paleta de `Theme`.
+
+import { Theme, Icons } from "theme.slint";
+
+export component Icon inherits Image {
+    in property <color> color: Theme.window-fg;
+    width: 16px;
+    height: 16px;
+    colorize: root.color;
+    image-fit: contain;
+    accessible-role: none;
+}
+
+export component Spinner {
+    in property <color> color: Theme.window-fg;
+    width: 16px;
+    height: 16px;
+    accessible-role: none;
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Icons.working;
+        colorize: root.color;
+        transform-rotation: mod(animation-tick(), 900ms) / 900ms * 360deg;
+    }
+}
+
+component TipBox inherits Rectangle {
+    in property <string> text;
+    background: #000000e0;
+    border-radius: 6px;
+    VerticalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        Text {
+            text: root.text;
+            color: #ffffff;
+            font-size: Theme.small-size;
+        }
+    }
+}
+
+export enum ButtonKind { normal, flat, suggested, destructive, osd }
+
+export component Button {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> show-icon: false;
+    in property <ButtonKind> kind: ButtonKind.normal;
+    in property <bool> enabled: true;
+    in property <bool> circular: false;
+    in property <bool> pill: false;
+    in property <bool> checked: false;
+    in property <string> tooltip;
+    in property <length> icon-size: 16px;
+    // Fondo oscuro permanente (botones sobre el vídeo).
+    in property <bool> solid: false;
+    out property <bool> has-hover: ta.has-hover;
+    callback clicked;
+
+    property <color> fg: {
+        if root.kind == ButtonKind.suggested { return Theme.accent-fg; }
+        if root.kind == ButtonKind.destructive { return #ffffff; }
+        if root.kind == ButtonKind.osd { return Theme.osd-fg; }
+        return Theme.window-fg;
+    }
+    property <color> base-bg: {
+        if root.kind == ButtonKind.suggested { return Theme.accent-bg; }
+        if root.kind == ButtonKind.destructive { return Theme.error.mix(#c01c28, 0.5); }
+        if root.kind == ButtonKind.osd { return root.solid ? #000000a0 : #ffffff00; }
+        if root.kind == ButtonKind.flat { return root.checked ? Theme.flat-active : #ffffff00; }
+        return root.checked ? Theme.button-active : Theme.button-bg;
+    }
+
+    min-height: root.pill ? 40px : 34px;
+    min-width: root.text == "" ? self.min-height : 34px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    accessible-role: button;
+    accessible-label: root.text != "" ? root.text : root.tooltip;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: fs;
+
+    bg := Rectangle {
+        border-radius: root.circular || root.pill ? self.height / 2 : Theme.radius;
+        background: root.base-bg;
+        opacity: root.enabled ? 1 : 0.5;
+
+        Rectangle {
+            visible: root.kind == ButtonKind.suggested || root.kind == ButtonKind.destructive;
+            border-radius: parent.border-radius;
+            background: ta.pressed ? #ffffff28 : ta.has-hover ? #ffffff14 : #ffffff00;
+            animate background { duration: 120ms; }
+        }
+        Rectangle {
+            visible: root.kind == ButtonKind.flat || root.kind == ButtonKind.normal || root.kind == ButtonKind.osd;
+            border-radius: parent.border-radius;
+            background: root.kind == ButtonKind.osd
+                ? (ta.pressed ? #ffffff40 : ta.has-hover ? #ffffff22 : #ffffff00)
+                : (ta.pressed ? Theme.flat-active : ta.has-hover ? Theme.flat-hover : #ffffff00);
+        }
+        Rectangle {
+            visible: fs.has-focus;
+            border-radius: parent.border-radius;
+            border-width: 2px;
+            border-color: Theme.accent.with-alpha(0.55);
+        }
+
+        HorizontalLayout {
+            padding-left: root.text == "" ? 0 : (root.pill ? 24px : 12px);
+            padding-right: root.text == "" ? 0 : (root.pill ? 24px : 12px);
+            spacing: 6px;
+            alignment: center;
+            if root.show-icon: VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: root.icon;
+                    color: root.fg;
+                    width: root.icon-size;
+                    height: root.icon-size;
+                }
+            }
+            if root.text != "": Text {
+                text: root.text;
+                color: root.fg;
+                font-size: Theme.font-size;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if e.text == " " || e.text == "\n" {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    if root.tooltip != "" && ta.has-hover: tip := Tooltip {
+        TipBox { text: root.tooltip; }
+    }
+}
+
+export component Entry {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <bool> enabled: true;
+    in property <image> icon;
+    in property <bool> show-icon: false;
+    in property <bool> clearable: false;
+    out property <bool> has-focus: input.has-focus;
+    callback cleared();
+    callback accepted(string);
+    callback edited(string);
+
+    public function select-all() { input.select-all(); }
+    public function paste-replace() {
+        input.select-all();
+        input.paste();
+    }
+
+    min-height: 34px;
+    min-width: 120px;
+    horizontal-stretch: 1;
+    forward-focus: input;
+    accessible-role: text-input;
+    accessible-value: root.text;
+    accessible-placeholder-text: root.placeholder;
+
+    Rectangle {
+        border-radius: Theme.radius;
+        background: Theme.entry-bg;
+    }
+    Rectangle {
+        border-radius: Theme.radius;
+        border-width: input.has-focus ? 2px : 0px;
+        border-color: Theme.accent.with-alpha(0.6);
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        if root.show-icon: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                color: Theme.dim-fg;
+            }
+        }
+        clip-area := Rectangle {
+            clip: true;
+            horizontal-stretch: 1;
+            min-width: 1px;
+            Text {
+                x: 0;
+                width: 100%;
+                height: 100%;
+                vertical-alignment: center;
+                text: input.text == "" && input.preedit-text == "" ? root.placeholder : "";
+                color: Theme.faint-fg;
+                font-size: Theme.font-size;
+                overflow: elide;
+                accessible-role: none;
+            }
+            input := TextInput {
+                property <length> computed-x;
+                x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.computed-x));
+                width: max(parent.width - self.text-cursor-width, self.preferred-width);
+                height: 100%;
+                vertical-alignment: center;
+                single-line: true;
+                enabled: root.enabled;
+                color: Theme.window-fg;
+                font-size: Theme.font-size;
+                selection-background-color: Theme.selection-bg;
+                selection-foreground-color: Theme.window-fg;
+                accessible-role: none;
+                cursor-position-changed(pos) => {
+                    if pos.x + self.computed-x < 0 {
+                        self.computed-x = -pos.x;
+                    } else if pos.x + self.computed-x > parent.width - self.text-cursor-width {
+                        self.computed-x = parent.width - pos.x - self.text-cursor-width;
+                    }
+                }
+                accepted => { root.accepted(self.text); }
+                edited => { root.edited(self.text); }
+            }
+        }
+        if root.clearable && input.text != "": VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.close;
+                color: cta.has-hover ? Theme.window-fg : Theme.dim-fg;
+                accessible-role: button;
+                accessible-label: @tr("Borrar");
+                accessible-action-default => { cta.clicked(); }
+                cta := TouchArea {
+                    x: -6px;
+                    y: -6px;
+                    width: 28px;
+                    height: 28px;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        input.text = "";
+                        root.cleared();
+                    }
+                }
+            }
+        }
+    }
+
+    ContextMenuArea {
+        enabled: root.enabled;
+        Menu {
+            MenuItem {
+                title: @tr("Cortar");
+                activated => { input.cut(); }
+            }
+            MenuItem {
+                title: @tr("Copiar");
+                activated => { input.copy(); }
+            }
+            MenuItem {
+                title: @tr("Pegar");
+                activated => { input.paste(); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: @tr("Seleccionar todo");
+                activated => { input.select-all(); }
+            }
+        }
+    }
+}
+
+export component Switch {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback toggled(bool);
+
+    width: 46px;
+    height: 26px;
+    accessible-role: switch;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-label: root.label;
+    accessible-action-default => { ta.clicked(); }
+
+    Rectangle {
+        opacity: root.enabled ? 1 : 0.5;
+        border-radius: self.height / 2;
+        background: root.checked ? Theme.accent-bg : Theme.trough;
+        animate background { duration: 150ms; }
+        Rectangle {
+            width: 20px;
+            height: 20px;
+            y: 3px;
+            x: root.checked ? parent.width - self.width - 3px : 3px;
+            border-radius: 10px;
+            background: #ffffff;
+            drop-shadow-blur: 3px;
+            drop-shadow-color: #00000055;
+            drop-shadow-offset-y: 1px;
+            animate x { duration: 150ms; easing: ease-in-out; }
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+export struct Chapter {
+    start: float,
+    title: string,
+}
+
+export component Slider {
+    // Capítulos: la barra se parte en un tramo por cada uno.
+    in property <[Chapter]> chapters;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in-out property <float> value;
+    in property <float> buffered: -1;
+    in property <bool> enabled: true;
+    in property <color> fill-color: Theme.accent-bg;
+    in property <color> trough-color: Theme.trough;
+    in property <color> knob-color: #ffffff;
+    in property <bool> knob-always: true;
+    in property <string> label;
+    out property <bool> dragging: ta.pressed;
+    out property <bool> hovered: ta.has-hover;
+    out property <float> hover-value: root.value-at(ta.mouse-x);
+    out property <length> hover-x: max(0px, min(root.width, ta.mouse-x));
+    callback moved(float);
+    callback released(float);
+    callback scrolled(float);
+
+    property <length> knob: 14px;
+    property <length> chapter-gap: 4px;
+    property <float> range: max(0.0001, root.maximum - root.minimum);
+    property <float> ratio: max(0, min(1, (root.value - root.minimum) / root.range));
+    pure function value-at(x: length) -> float {
+        return max(root.minimum, min(root.maximum,
+            root.minimum + (x - root.knob / 2) / max(1px, root.width - root.knob) * root.range));
+    }
+
+    min-height: 22px;
+    min-width: 60px;
+    accessible-role: slider;
+    accessible-value: round(root.value);
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    accessible-label: root.label;
+
+    track := Rectangle {
+        x: root.knob / 2;
+        width: parent.width - root.knob;
+        height: 4px;
+        y: (parent.height - self.height) / 2;
+        // Posición en la barra de un valor.
+        pure function at(v: float) -> length {
+            return self.width * max(0, min(1, (v - root.minimum) / root.range));
+        }
+        // Cada tramo es una barra con los dos extremos redondeados; el primero
+        // y el último llegan hasta el borde.
+        for i in max(1, root.chapters.length): Rectangle {
+            property <length> end: i + 1 < root.chapters.length ? track.at(root.chapters[i + 1].start) - root.chapter-gap / 2 : track.width;
+            x: i == 0 ? 0px : track.at(root.chapters[i].start) + root.chapter-gap / 2;
+            width: max(0px, self.end - self.x);
+            height: 100%;
+            border-radius: 2px;
+            background: root.trough-color;
+            if root.buffered >= 0: Rectangle {
+                x: 0;
+                height: 100%;
+                width: max(0px, min(parent.width, track.at(root.buffered) - parent.x));
+                border-radius: 2px;
+                background: root.trough-color;
+            }
+            Rectangle {
+                x: 0;
+                height: 100%;
+                width: max(0px, min(parent.width, track.width * root.ratio - parent.x));
+                border-radius: 2px;
+                background: root.enabled ? root.fill-color : Theme.faint-fg;
+            }
+        }
+    }
+    Rectangle {
+        visible: root.enabled && (root.knob-always || ta.has-hover || ta.pressed);
+        width: root.knob;
+        height: root.knob;
+        x: (parent.width - root.knob) * root.ratio;
+        y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2;
+        background: root.knob-color;
+        drop-shadow-blur: 3px;
+        drop-shadow-color: #00000066;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.value = root.value-at(self.mouse-x);
+                root.moved(root.value);
+            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                root.released(root.value);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.value = root.value-at(self.mouse-x);
+                root.moved(root.value);
+            }
+        }
+        scroll-event(e) => {
+            root.scrolled(e.delta-y > 0 ? 1 : -1);
+            accept
+        }
+    }
+}
+
+export component ProgressBar {
+    in property <float> progress;
+    in property <bool> indeterminate: false;
+    in property <color> color: Theme.accent-bg;
+    height: 6px;
+    min-width: 40px;
+    accessible-role: progress-indicator;
+    accessible-value: round(root.progress * 100);
+    Rectangle {
+        border-radius: 3px;
+        background: Theme.trough;
+        clip: true;
+        if !root.indeterminate: Rectangle {
+            x: 0;
+            height: 100%;
+            width: parent.width * max(0, min(1, root.progress));
+            border-radius: 3px;
+            background: root.color;
+            animate width { duration: 250ms; }
+        }
+        if root.indeterminate: Rectangle {
+            height: 100%;
+            width: parent.width * 0.3;
+            x: (mod(animation-tick(), 1400ms) / 1400ms) * parent.width * 1.3 - self.width;
+            border-radius: 3px;
+            background: root.color;
+        }
+    }
+}
+
+// Fondo de menús y avisos flotantes.
+export component Popover inherits Rectangle {
+    border-radius: 10px;
+    background: Theme.popover-bg;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: #00000070;
+}
+
+export component DropDown {
+    in property <[string]> model;
+    in-out property <int> current-index: 0;
+    in property <bool> enabled: true;
+    in property <string> label;
+    in property <bool> osd: false;
+    // Texto fijo en el botón en lugar de la opción elegida (p. ej. «CC»).
+    in property <string> display-text;
+    in property <length> popup-width: 180px;
+    out property <bool> has-hover: ta.has-hover;
+    out property <string> current-value: root.current-index >= 0 && root.current-index < root.model.length ? root.model[root.current-index] : "";
+    callback selected(int);
+    public function open() { popup.show(); }
+
+    min-height: 34px;
+    min-width: 110px;
+    horizontal-stretch: 0;
+    accessible-role: combobox;
+    accessible-value: root.current-value;
+    accessible-label: root.label;
+
+    Rectangle {
+        border-radius: Theme.radius;
+        background: root.osd
+            ? (ta.pressed ? #ffffff40 : ta.has-hover ? #ffffff2a : #ffffff00)
+            : (ta.pressed ? Theme.button-active : ta.has-hover ? Theme.button-hover : Theme.button-bg);
+        opacity: root.enabled ? 1 : 0.5;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 8px;
+            spacing: 6px;
+            Text {
+                text: root.display-text != "" ? root.display-text : root.current-value;
+                color: root.osd ? Theme.osd-fg : Theme.window-fg;
+                font-size: Theme.font-size;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: Icons.expand;
+                    color: root.osd ? Theme.osd-fg : Theme.window-fg;
+                }
+            }
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled && root.model.length > 0;
+        mouse-cursor: pointer;
+        clicked => { popup.show(); }
+    }
+
+    popup := PopupWindow {
+        // En la barra del reproductor (abajo a la derecha) se abre hacia
+        // arriba y a la izquierda, sin tapar el botón.
+        x: root.osd ? root.width - max(root.width, root.popup-width) : 0;
+        y: root.osd ? -self.height - 4px : root.height + 4px;
+        width: max(root.width, root.popup-width);
+        height: min(root.model.length * 34px + 12px, 360px);
+        Popover {
+            clip: true;
+            Flickable {
+                x: 6px;
+                y: 6px;
+                width: parent.width - 12px;
+                height: parent.height - 12px;
+                content-height: root.model.length * 34px;
+                for item[i] in root.model: Rectangle {
+                    y: i * 34px;
+                    height: 34px;
+                    width: parent.width;
+                    border-radius: 6px;
+                    background: ita.has-hover ? Theme.flat-hover : #ffffff00;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 8px;
+                        Text {
+                            text: item;
+                            color: Theme.window-fg;
+                            font-size: Theme.font-size;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        if i == root.current-index: VerticalLayout {
+                            alignment: center;
+                            Icon {
+                                source: Icons.check;
+                            }
+                        }
+                    }
+                    ita := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.current-index = i;
+                            root.selected(i);
+                            popup.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Grupo de botones conmutables (estilo AdwToggleGroup).
+export struct TabItem {
+    title: string,
+    badge: string,
+}
+
+export component ToggleGroup {
+    in property <[TabItem]> items;
+    in-out property <int> current: 0;
+    callback changed-tab(int);
+
+    min-height: 36px;
+    Rectangle {
+        border-radius: Theme.radius + 2px;
+        background: Theme.button-bg;
+        HorizontalLayout {
+            padding: 3px;
+            spacing: 3px;
+            for item[i] in root.items: Rectangle {
+                horizontal-stretch: 1;
+                border-radius: Theme.radius;
+                background: i == root.current ? (Theme.dark ? Theme.window-fg.with-alpha(0.16) : Theme.view-bg) : tta.has-hover ? Theme.flat-hover : #ffffff00;
+                drop-shadow-blur: i == root.current && !Theme.dark ? 2px : 0px;
+                drop-shadow-color: #00000030;
+                accessible-role: tab;
+                accessible-label: item.title;
+                accessible-item-selected: i == root.current;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    Text {
+                        text: item.title;
+                        color: Theme.window-fg;
+                        font-size: Theme.small-size;
+                        font-weight: i == root.current ? 700 : 500;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if item.badge != "": VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 18px;
+                            width: max(18px, badge-text.preferred-width + 10px);
+                            border-radius: 9px;
+                            background: Theme.accent-bg;
+                            badge-text := Text {
+                                text: item.badge;
+                                color: Theme.accent-fg;
+                                font-size: Theme.caption-size;
+                                font-weight: 700;
+                            }
+                        }
+                    }
+                }
+                tta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.current = i;
+                        root.changed-tab(i);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Lista agrupada estilo "boxed-list" de libadwaita.
+export component BoxedList inherits Rectangle {
+    border-radius: Theme.radius-large;
+    background: Theme.card-bg;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    clip: true;
+    VerticalLayout {
+        @children
+    }
+}
+
+export component Row {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> separator: true;
+    in property <bool> dimmed: false;
+    // La separación es un segundo hijo, así que la altura del contenido no se
+    // hereda sola (con letra grande el subtítulo invadía la fila siguiente).
+    min-height: max(52px, content.preferred-height);
+    opacity: root.dimmed ? 0.5 : 1;
+    content := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: root.title;
+                color: Theme.window-fg;
+                font-size: Theme.font-size;
+                overflow: elide;
+            }
+            if root.subtitle != "": Text {
+                text: root.subtitle;
+                color: Theme.dim-fg;
+                font-size: Theme.small-size;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            VerticalLayout {
+                alignment: center;
+                @children
+            }
+        }
+    }
+    if root.separator: Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.separator;
+    }
+}
+
+// Aviso dentro del panel (estilo AdwBanner).
+export component Banner inherits Rectangle {
+    in property <string> text;
+    in property <string> button-text;
+    in property <bool> busy: false;
+    in property <color> tint: Theme.warning;
+    callback activated;
+    border-radius: Theme.radius-large;
+    background: root.tint.with-alpha(0.14);
+    border-width: 1px;
+    border-color: root.tint.with-alpha(0.35);
+    HorizontalLayout {
+        padding: 10px;
+        padding-left: 12px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.warning;
+                color: root.tint;
+            }
+        }
+        Text {
+            text: root.text;
+            color: Theme.window-fg;
+            font-size: Theme.small-size;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if root.busy: VerticalLayout {
+            alignment: center;
+            Spinner {
+            }
+        }
+        if root.button-text != "" && !root.busy: Button {
+            text: root.button-text;
+            clicked => { root.activated(); }
+        }
+    }
+}
+
+export component Separator inherits Rectangle {
+    height: 1px;
+    background: Theme.separator;
+}
+
+// Página de estado (estilo AdwStatusPage).
+export component StatusPage {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> text;
+    in property <bool> busy;
+    in property <string> button-text;
+    /// Segundo botón (opcional), sin icono.
+    in property <string> alt-text;
+    in property <length> icon-size: 72px;
+    callback activated();
+    callback alt-activated();
+    VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+        padding: 32px;
+        HorizontalLayout {
+            alignment: center;
+            if root.busy: Spinner {
+                width: 32px;
+                height: 32px;
+            }
+            if !root.busy: Icon {
+                source: root.icon;
+                width: root.icon-size;
+                height: root.icon-size;
+                color: Theme.faint-fg;
+            }
+        }
+        if root.title != "": Text {
+            text: root.title;
+            color: Theme.window-fg;
+            font-size: Theme.title-size;
+            font-weight: 700;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: Theme.dim-fg;
+            font-size: Theme.small-size;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        if root.button-text != "": HorizontalLayout {
+            alignment: center;
+            padding-top: 6px;
+            spacing: 8px;
+            Button {
+                text: root.button-text;
+                show-icon: true;
+                icon: Icons.refresh;
+                clicked => { root.activated(); }
+            }
+            if root.alt-text != "": Button {
+                text: root.alt-text;
+                clicked => { root.alt-activated(); }
+            }
+        }
+    }
+}
+
+// Foto redonda de un canal; sin imagen, la silueta genérica.
+export component Avatar inherits Rectangle {
+    in property <image> source;
+    height: self.width;
+    border-radius: self.width / 2;
+    clip: true;
+    background: Theme.button-bg;
+    Icon {
+        source: Icons.avatar;
+        width: root.width * 0.42;
+        height: self.width;
+        color: Theme.faint-fg;
+    }
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.source;
+        image-fit: cover;
+        accessible-role: none;
+    }
+}
+
+export component FollowButton inherits Button {
+    in property <bool> following;
+    text: root.following ? @tr("Siguiendo") : @tr("Seguir");
+    kind: root.following ? ButtonKind.normal : ButtonKind.suggested;
+    show-icon: true;
+    icon: root.following ? Icons.starred : Icons.non-starred;
+    tooltip: root.following ? @tr("Dejar de seguir este canal") : @tr("Ver sus vídeos nuevos en Suscripciones");
+}
+
+// «Cargando más…» al pie de una lista.
+export component LoadingPill inherits Popover {
+    width: more.preferred-width + 28px;
+    height: 36px;
+    border-radius: 18px;
+    more := HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Spinner { }
+        }
+        Text {
+            text: @tr("Cargando más…");
+            color: Theme.window-fg;
+            font-size: Theme.small-size;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Avisa cuando el puntero se queda un momento sobre un elemento (intención de
+// abrirlo): la app aprovecha para pedir ya la información del vídeo.
+export component HoverIntent {
+    in property <bool> hovered;
+    callback intent();
+    // El puntero se va después de `intent`.
+    callback left();
+    property <bool> fired;
+    changed hovered => {
+        if !self.hovered {
+            if self.fired {
+                root.left();
+            }
+            self.fired = false;
+        }
+    }
+    Timer {
+        interval: 400ms;
+        running: root.hovered && !root.fired;
+        triggered => {
+            root.fired = true;
+            root.intent();
+        }
+    }
+}
+
+// Zonas de la ventana que se desplazan con el teclado.
+export enum ScrollArea { main, sidebar, related, downloads }
+
+// Teclas de desplazamiento comunes a las listas: flechas, Re Pág/Av Pág, Inicio/Fin.
+export global ScrollKeys {
+    // Zona bajo el puntero (la mantiene `ScrollZone`).
+    in-out property <ScrollArea> hovered: ScrollArea.main;
+
+    // Tecla enviada a una zona: la atienden sus `KeyScroll`. Va por propiedades
+    // porque los paneles son condicionales y no se les puede llamar desde fuera.
+    out property <ScrollArea> target;
+    out property <string> key;
+    out property <int> serial;
+    public function send(area: ScrollArea, key: string) {
+        self.target = area;
+        self.key = key;
+        self.serial += 1;
+    }
+
+    // Paso de las flechas.
+    out property <length> line: 72px;
+
+    // Desplazamiento que pide la tecla (0 si no es de desplazamiento); `page` es
+    // la altura visible. ±1000000px significa «al principio/al final».
+    public pure function delta(key: string, page: length) -> length {
+        if key == Key.UpArrow { return -self.line; }
+        if key == Key.DownArrow { return self.line; }
+        if key == Key.PageUp { return -page * 0.9; }
+        if key == Key.PageDown { return page * 0.9; }
+        if key == Key.Home { return -1000000px; }
+        if key == Key.End { return 1000000px; }
+        return 0px;
+    }
+}
+
+// Fondo de un panel que se desplaza con el teclado tras hacer clic en él. Tiene
+// el puntero encima también cuando está sobre sus elementos.
+export component ScrollZone inherits TouchArea {
+    in property <ScrollArea> area;
+    changed has-hover => {
+        if self.has-hover {
+            ScrollKeys.hovered = root.area;
+        } else if ScrollKeys.hovered == root.area {
+            ScrollKeys.hovered = ScrollArea.main;
+        }
+    }
+}
+
+// Tirador para cambiar el ancho de un panel. Con el panel cerrado (`open`
+// falso) es una pestaña pegada al borde derecho.
+export component PanelGrip inherits Rectangle {
+    in property <bool> open: true;
+    // Se arrastra: posición del puntero en la ventana.
+    callback dragged(length);
+    // Clic sin arrastrar, y doble clic.
+    callback clicked();
+    callback reset();
+
+    width: 14px;
+    Rectangle {
+        width: root.open ? 5px : 12px;
+        height: root.open ? 44px : 64px;
+        x: root.open ? (parent.width - self.width) / 2 : parent.width - self.width;
+        border-radius: root.open ? 2.5px : 0px;
+        border-top-left-radius: root.open ? 2.5px : 6px;
+        border-bottom-left-radius: root.open ? 2.5px : 6px;
+        background: grip.pressed ? Theme.accent-bg : grip.has-hover ? Theme.dim-fg : root.open ? Theme.faint-fg : Theme.popover-bg;
+        border-width: root.open ? 0px : 1px;
+        border-color: Theme.border;
+        animate background { duration: 120ms; }
+        if !root.open: Rectangle {
+            width: 3px;
+            height: 20px;
+            border-radius: 1.5px;
+            background: Theme.dim-fg;
+        }
+    }
+    grip := TouchArea {
+        property <bool> moving;
+        mouse-cursor: ew-resize;
+        accessible-role: button;
+        accessible-label: @tr("Cambiar el ancho del panel");
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                self.moving = false;
+            }
+        }
+        moved => {
+            if self.pressed && (self.moving || abs(self.mouse-x - self.pressed-x) > 5px) {
+                self.moving = true;
+                root.dragged(self.absolute-position.x + self.mouse-x);
+            }
+        }
+        clicked => {
+            if !self.moving {
+                root.clicked();
+            }
+        }
+        double-clicked => { root.reset(); }
+    }
+}
+
+// Desplazamiento suave con el teclado: acerca `content-y` del `ScrollView` a
+// la meta en cada fotograma, y sólo mientras hay movimiento.
+export component KeyScroll {
+    in-out property <length> content-y;
+    in property <length> content-height;
+    in property <length> visible-height;
+    // Zona cuyas teclas atiende (ver `ScrollKeys.send`).
+    in property <ScrollArea> area: ScrollArea.main;
+    private property <int> serial: ScrollKeys.serial;
+    changed serial => {
+        if ScrollKeys.target == root.area {
+            root.scroll-key(ScrollKeys.key);
+        }
+    }
+    private property <length> goal;
+    private property <bool> gliding;
+
+    public function scroll-by(d: length) {
+        let base = root.gliding ? root.goal : root.content-y;
+        root.goal = max(min(0px, root.visible-height - root.content-height), min(0px, base + d));
+        root.gliding = true;
+    }
+
+    public function scroll-to(top: bool) {
+        root.goal = top ? 0px : min(0px, root.visible-height - root.content-height);
+        root.gliding = true;
+    }
+
+    // Desplaza según la tecla (ver `ScrollKeys`); devuelve si era de desplazamiento.
+    public function scroll-key(key: string) -> bool {
+        let d = ScrollKeys.delta(key, root.visible-height);
+        if d == 0px {
+            return false;
+        }
+        if abs(d) >= 1000000px {
+            root.scroll-to(d < 0);
+        } else {
+            root.scroll-by(-d);
+        }
+        true
+    }
+
+    Timer {
+        interval: 16ms;
+        running: root.gliding;
+        triggered => {
+            if abs(root.goal - root.content-y) < 1px {
+                root.content-y = root.goal;
+                root.gliding = false;
+            } else {
+                root.content-y += (root.goal - root.content-y) * 0.35;
+            }
+        }
+    }
+}
+

@@ -1,0 +1,1483 @@
+import { Palette } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Button, ButtonKind, Entry, Icon, Spinner, Separator, Switch, Popover, Avatar, TabItem, ToggleGroup, ScrollKeys, ScrollArea, PanelGrip, Chapter } from "widgets.slint";
+import { PlayerView, SeekFrame } from "player.slint";
+import { SidePanel, FormatRow, DownloadItem } from "panel.slint";
+import { BrowseView, MiniPlayer, Card } from "browse.slint";
+import { RelatedPanel } from "related.slint";
+import { SubtitleStyle, SubtitleStyleDialog } from "subtitles.slint";
+import { Sidebar, SideChannel } from "sidebar.slint";
+
+export { Theme, Icons, FormatRow, DownloadItem, Card, TabItem, Chapter, SubtitleStyle, SeekFrame }
+
+component MenuRow inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    callback activated();
+    height: max(36px, label.preferred-height + 12px);
+    border-radius: 6px;
+    background: ta.has-hover ? Theme.flat-hover : #ffffff00;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+            }
+        }
+        label := Text {
+            text: root.text;
+            color: Theme.window-fg;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.activated(); }
+    }
+}
+
+// Fila del menú con «−  valor  +».
+component StepperRow inherits Rectangle {
+    in property <string> text;
+    in property <string> value;
+    callback step(int);
+    callback reset();
+    height: max(40px, label.preferred-height + 14px);
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 4px;
+        spacing: 2px;
+        label := Text {
+            text: root.text;
+            color: Theme.window-fg;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                kind: ButtonKind.flat;
+                circular: true;
+                show-icon: true;
+                icon: Icons.minus;
+                tooltip: @tr("Reducir");
+                clicked => { root.step(-1); }
+            }
+        }
+        Rectangle {
+            width: 52px;
+            Text {
+                text: root.value;
+                color: Theme.window-fg;
+                font-size: Theme.small-size;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.reset(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                kind: ButtonKind.flat;
+                circular: true;
+                show-icon: true;
+                icon: Icons.plus;
+                tooltip: @tr("Ampliar");
+                clicked => { root.step(1); }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: root.has-media && root.media-title != "" ? root.media-title + " — YT-MPV" : "YT-MPV";
+    icon: @image-url("../data/yt-mpv.svg");
+    min-width: 640px;
+    min-height: 400px;
+    preferred-width: 1180px;
+    preferred-height: 720px;
+    background: Theme.window-bg;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.font-size;
+
+    // --- Reproductor ---------------------------------------------------------
+    in-out property <string> url;
+    in property <bool> has-media;
+    in property <bool> video-ready: true;
+    in property <image> poster;
+    // Fotograma bajo el puntero en la barra de reproducción (storyboard).
+    in property <SeekFrame> seek-frame;
+    callback seek-hover(float);
+    in property <[Chapter]> chapters;
+    pure callback chapter-at(float) -> string;
+    callback open-timestamp(string);
+    in property <bool> loading;
+    in property <string> player-error;
+    in property <string> media-title;
+    in property <bool> paused: true;
+    in property <float> position;
+    in property <float> duration;
+    in property <float> cache-end: -1;
+    in property <float> volume: 80;
+    in property <bool> muted;
+    in property <bool> fullscreen;
+    in property <image> video-frame;
+    in property <[string]> playback-qualities;
+    in-out property <int> playback-quality;
+    in property <[string]> speeds;
+    in-out property <int> speed-index: 2;
+    in property <[string]> subtitles;
+    in-out property <int> subtitle-index;
+    in property <string> subtitle-short;
+    out property <length> video-width: player.width;
+    out property <length> video-height: player.height;
+
+    // --- Navegación ------------------------------------------------------------
+    in property <int> page; // 0 explorar · 1 vídeo
+    in property <bool> can-back;
+    in property <bool> at-home;
+    in property <[Card]> browse-items;
+    in property <[int]> browse-rows;
+    out property <int> browse-cols: browse.cols;
+    callback browse-cols-changed(int);
+    in property <int> browse-state;
+    in property <string> browse-error;
+    in property <bool> offline;
+    in property <string> browse-empty-title;
+    in property <string> browse-empty-text;
+    in property <image> browse-empty-icon: Icons.video;
+    in property <bool> browse-loading-more;
+    in property <bool> browse-has-more;
+    in property <string> browse-title;
+    in property <string> browse-subtitle;
+    in property <image> browse-avatar;
+    in property <bool> browse-show-avatar;
+    in property <bool> browse-can-follow;
+    in property <bool> browse-following;
+    in property <[TabItem]> browse-tabs;
+    // Barra lateral (ver sidebar.slint): abierta o plegada, secciones,
+    // sección actual y canales suscritos.
+    in-out property <bool> sidebar-open: true;
+    in-out property <float> side-width: 236;
+    in property <int> side-section: -1;
+    in property <[SideChannel]> side-channels;
+    in property <bool> side-show-channels;
+    callback sidebar-toggled(bool);
+    callback side-section-selected(int);
+    callback side-channel-selected(int);
+    callback side-opened();
+    callback side-filter(string);
+    callback side-visible-channels(int, int);
+    in-out property <int> browse-tab;
+    in-out property <length> browse-scroll;
+    in property <string> browse-query;
+    in property <bool> browse-vertical;
+
+    // --- Tamaños ---------------------------------------------------------------
+    in property <float> zoom: 1;
+    in-out property <float> thumb-size: 232;
+    in-out property <float> panel-width: 390;
+    in-out property <bool> show-shorts: true;
+
+    // --- Cuenta ------------------------------------------------------------------
+    in property <bool> signed-in;
+    in property <string> account-name;
+    in property <image> account-avatar;
+    in property <[string]> browsers;
+    in-out property <bool> account-open;
+    in property <bool> account-busy;
+    in property <string> account-error;
+    // Inicio con código: el código, la página donde confirmarlo y los errores.
+    in property <string> account-code;
+    in property <string> account-code-url;
+    in property <string> account-code-error;
+    callback new-code();
+    callback open-device-page();
+    callback account-closed();
+    changed account-open => {
+        if !self.account-open {
+            root.account-closed();
+        }
+    }
+
+    in property <bool> short-mode;
+    in property <bool> short-has-prev;
+    in property <bool> short-has-next;
+
+    in property <int> related-state;
+    in property <string> related-error;
+    in property <string> watch-title;
+    in property <string> watch-channel;
+    in property <string> watch-subscribers;
+    in property <image> watch-avatar;
+    in property <string> watch-meta;
+    in property <styled-text> watch-description;
+    in property <bool> watch-has-description;
+    in property <bool> watch-can-follow;
+    in property <bool> watch-following;
+    in property <[Card]> related-items;
+    in property <[int]> related-rows;
+    in property <bool> related-loading-more;
+    in property <bool> related-has-more;
+
+    // --- Panel ---------------------------------------------------------------
+    in-out property <bool> sidebar-visible: true;
+    in-out property <int> sidebar-mode; // 0 relacionados · 1 descargas
+    in-out property <int> panel-tab;
+    in property <int> info-state;
+    in property <string> info-title;
+    in property <string> info-subtitle;
+    in property <string> info-error;
+    in property <[string]> video-qualities;
+    in-out property <int> video-quality;
+    in property <[string]> containers;
+    in-out property <int> video-container;
+    in-out property <bool> prefer-h264;
+    in property <[string]> dl-subtitles;
+    in-out property <int> dl-subtitle-index;
+    in-out property <bool> embed-meta: true;
+    in property <[string]> audio-formats;
+    in-out property <int> audio-format;
+    in property <[string]> audio-qualities;
+    in-out property <int> audio-quality;
+    in property <bool> audio-lossy: true;
+    in property <[FormatRow]> formats;
+    in-out property <int> selected-format: -1;
+    in property <string> download-dir;
+    in property <[DownloadItem]> downloads;
+    in property <int> active-downloads;
+    in property <bool> ytdlp-ok: true;
+    in property <bool> ytdlp-busy;
+    in property <string> ytdlp-version;
+    in property <string> ytdlp-outdated;
+    in property <bool> has-ffmpeg: true;
+    in property <string> app-version;
+    in property <string> mpv-version;
+
+    // --- Acciones ------------------------------------------------------------
+    callback load-url(string);
+    callback url-edited(string);
+    callback toggle-pause();
+    callback seek-to(float);
+    callback seek-relative(float);
+    callback set-volume(float);
+    callback toggle-mute();
+    callback toggle-fullscreen();
+    callback set-playback-quality(int);
+    callback set-speed(int);
+    callback set-subtitle(int);
+    callback subtitle-lift(float);
+    callback save-subtitles();
+    callback close-media();
+    callback retry-playback();
+    /// Directo con línea temporal propia: indicador «EN DIRECTO» y botón
+    /// para volver al momento en vivo.
+    in property <bool> live-dvr;
+    in property <float> live-margin;
+    callback go-live();
+    in property <bool> player-offer-sign-in;
+    callback download-video();
+    callback download-audio();
+    callback download-format(string, bool);
+    callback choose-folder();
+    callback open-folder();
+    callback install-ytdlp();
+    callback update-ytdlp();
+    callback retry-info();
+    callback cancel-download(int);
+    callback remove-download(int);
+    callback open-download(int);
+    callback reveal-download(int);
+    callback clear-downloads();
+    callback audio-format-changed(int);
+    callback go-back();
+    callback mini-player-hovered(bool);
+    callback go-home();
+    callback show-watch();
+    callback open-card(int);
+    callback hover-card(int);
+    callback hover-related(int);
+    callback hover-end();
+    // Vista previa de la tarjeta bajo el puntero (ver `preview.rs`).
+    in property <int> preview-index: -1;
+    in property <bool> preview-related;
+    in property <image> preview-frame;
+    callback open-card-channel(int);
+    callback browse-load-more();
+    callback browse-tab-selected(int);
+    callback browse-toggle-follow();
+    callback browse-retry();
+    callback open-downloaded();
+    callback open-related(int);
+    callback related-load-more();
+    callback related-retry();
+    callback open-watch-channel();
+    callback watch-toggle-follow();
+    callback clear-history();
+    callback browse-search(string);
+    callback browse-visible(int, int);
+    callback related-visible(int, int);
+    callback step-short(int);
+    callback change-zoom(int);
+    callback show-shorts-changed(bool);
+    // Rendimiento del vídeo: 0 automático, 1 calidad, 2 ligero.
+    in-out property <int> performance;
+    // Idiomas de la interfaz (cada uno en su idioma) y el elegido.
+    in property <[string]> languages;
+    in-out property <int> language;
+    callback language-changed(int);
+    in property <bool> light-active;
+    callback performance-changed(int);
+    callback open-account();
+    callback sign-in(int);
+    callback sign-out();
+    callback open-login-page();
+
+    changed audio-format => { root.audio-format-changed(self.audio-format); }
+
+    property <string> toast-text;
+    property <bool> about-open;
+    in-out property <bool> subtitle-style-open;
+    // Protección contra bloqueos: activada, descargándose y el aviso previo.
+    in-out property <bool> antibot;
+    in property <bool> antibot-busy;
+    in-out property <bool> antibot-ask;
+    callback antibot-changed(bool);
+    callback antibot-accept();
+    in-out property <SubtitleStyle> subtitle-style;
+    callback subtitle-style-changed();
+    callback subtitle-style-reset();
+    public function open-subtitle-menu() { player.open-subtitles(); }
+
+    public function show-toast(text: string) {
+        root.toast-text = text;
+        toast-timer.running = true;
+        toast-timer.restart();
+    }
+    function resize-thumbs(step: int) {
+        root.thumb-size = max(140, min(480, root.thumb-size * (step > 0 ? 1.15 : 1 / 1.15)));
+    }
+    public function focus-player() {
+        keys.focus();
+        root.clicked-area = ScrollArea.main;
+    }
+    // Zona del último clic: sus listas son las que mueven las flechas (en el
+    // vídeo, si no es un panel, cambian el volumen).
+    property <ScrollArea> clicked-area: ScrollArea.main;
+    // La misma, si sigue a la vista.
+    property <ScrollArea> scroll-area: (root.clicked-area == ScrollArea.sidebar && root.page == 0)
+        || (root.clicked-area == ScrollArea.related && root.show-related)
+        || (root.clicked-area == ScrollArea.downloads && root.show-downloads) ? root.clicked-area : ScrollArea.main;
+    // Desplaza con el teclado lo que corresponda; devuelve si la tecla era de eso.
+    function scroll-key(key: string) -> bool {
+        if ScrollKeys.delta(key, 1px) == 0px {
+            return false;
+        }
+        if root.scroll-area != ScrollArea.main {
+            ScrollKeys.send(root.scroll-area, key);
+            return true;
+        }
+        if root.page == 0 {
+            return browse.key-scroll(key);
+        }
+        // En el vídeo las flechas son del reproductor; Re/Av Pág, Inicio y Fin
+        // mueven el panel que haya abierto.
+        if root.short-mode || key == Key.UpArrow || key == Key.DownArrow || !(root.show-related || root.show-downloads) {
+            return false;
+        }
+        ScrollKeys.send(root.show-related ? ScrollArea.related : ScrollArea.downloads, key);
+        true
+    }
+    // Clic en cualquier punto de la ventana (lo avisa main.rs: aquí sólo se
+    // enteraría el elemento que lo recibe).
+    public function pointer-pressed() {
+        root.clicked-area = ScrollKeys.hovered;
+        // Si el clic es en un campo de texto, éste recupera después el foco.
+        if root.scroll-area != ScrollArea.main {
+            keys.focus();
+        }
+    }
+    public function focus-url() {
+        url-entry.focus();
+        url-entry.select-all();
+    }
+
+    property <bool> show-related: root.sidebar-visible && !root.fullscreen && root.sidebar-mode == 0 && root.has-media;
+    property <bool> show-downloads: root.sidebar-visible && !root.fullscreen && !root.show-related;
+    property <length> panel-w: max(300px, root.panel-width * 1px);
+    // Al estrechar la ventana el panel cede sitio al contenido.
+    changed width => {
+        root.panel-width = max(300, min(root.panel-width, root.width / 1px - 320));
+    }
+
+    // La paleta de los widgets estándar (menús contextuales, barras de
+    // desplazamiento) sigue la preferencia clara/oscura del tema GTK.
+    property <bool> theme-dark: Theme.dark;
+    changed theme-dark => {
+        Palette.color-scheme = root.theme-dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    init => {
+        Palette.color-scheme = root.theme-dark ? ColorScheme.dark : ColorScheme.light;
+        url-entry.focus();
+    }
+
+    toast-timer := Timer {
+        interval: 3500ms;
+        running: false;
+        triggered => {
+            root.toast-text = "";
+            self.running = false;
+        }
+    }
+
+    keys := FocusScope {
+        // Re Pág/Av Pág no hacen nada en la barra de búsqueda: desplazan la
+        // lista aunque la barra tenga el foco. Tampoco las flechas ↑/↓ en el
+        // buscador de canales.
+        capture-key-pressed(e) => {
+            if !e.modifiers.control && !e.modifiers.alt && root.page == 0
+                && (e.text == Key.PageUp || e.text == Key.PageDown
+                    || (root.scroll-area != ScrollArea.main && (e.text == Key.UpArrow || e.text == Key.DownArrow)))
+                && root.scroll-key(e.text) {
+                return accept;
+            }
+            reject
+        }
+        key-pressed(e) => {
+            if e.text == Key.F11 {
+                root.toggle-fullscreen();
+                return accept;
+            }
+            if e.modifiers.control && (e.text == "l" || e.text == "L") {
+                root.focus-url();
+                return accept;
+            }
+            if e.modifiers.control && (e.text == "+" || e.text == "=") {
+                root.change-zoom(1);
+                return accept;
+            }
+            if e.modifiers.control && e.text == "-" {
+                root.change-zoom(-1);
+                return accept;
+            }
+            if e.modifiers.control && e.text == "0" {
+                root.change-zoom(0);
+                return accept;
+            }
+            if root.short-mode && root.page == 1 && e.text == Key.PageDown {
+                root.step-short(1);
+                return accept;
+            }
+            if root.short-mode && root.page == 1 && e.text == Key.PageUp {
+                root.step-short(-1);
+                return accept;
+            }
+            if e.text == Key.Escape && root.fullscreen {
+                root.toggle-fullscreen();
+                return accept;
+            }
+            if e.modifiers.alt && e.text == Key.LeftArrow {
+                root.go-back();
+                return accept;
+            }
+            if e.modifiers.alt && e.text == Key.Home {
+                root.go-home();
+                return accept;
+            }
+            if !e.modifiers.control && !e.modifiers.alt && root.scroll-key(e.text) {
+                return accept;
+            }
+            if !root.has-media || e.modifiers.control || e.modifiers.alt {
+                return reject;
+            }
+            if e.text == " " || e.text == "k" {
+                root.toggle-pause();
+            } else if e.text == Key.LeftArrow {
+                root.seek-relative(-5);
+            } else if e.text == Key.RightArrow {
+                root.seek-relative(5);
+            } else if e.text == "j" {
+                root.seek-relative(-10);
+            } else if e.text == "l" {
+                root.seek-relative(10);
+            } else if e.text == Key.UpArrow {
+                root.set-volume(min(100, root.volume + 5));
+            } else if e.text == Key.DownArrow {
+                root.set-volume(max(0, root.volume - 5));
+            } else if e.text == "m" {
+                root.toggle-mute();
+            } else if e.text == "f" {
+                root.toggle-fullscreen();
+            } else {
+                return reject;
+            }
+            player.poke();
+            accept
+        }
+
+        VerticalLayout {
+            // --- Barra de cabecera ------------------------------------------
+            Rectangle {
+                visible: !root.fullscreen;
+                height: root.fullscreen ? 0px : 52px;
+                background: Theme.headerbar-bg;
+                HorizontalLayout {
+                    padding: 8px;
+                    padding-left: 10px;
+                    spacing: 6px;
+                    if root.page == 0: Button {
+                        // Sin sitio, la barra está plegada en cualquier caso.
+                        enabled: sidebar.fits;
+                        kind: ButtonKind.flat;
+                        show-icon: true;
+                        icon: Icons.sidebar;
+                        tooltip: root.sidebar-open ? @tr("Plegar la barra lateral") : @tr("Desplegar la barra lateral");
+                        clicked => {
+                            root.sidebar-open = !root.sidebar-open;
+                            root.sidebar-toggled(root.sidebar-open);
+                        }
+                    }
+                    Button {
+                        kind: ButtonKind.flat;
+                        show-icon: true;
+                        icon: Icons.back;
+                        tooltip: @tr("Atrás (Alt+←)");
+                        enabled: root.can-back;
+                        clicked => { root.go-back(); }
+                    }
+                    Button {
+                        kind: ButtonKind.flat;
+                        show-icon: true;
+                        icon: Icons.home;
+                        tooltip: @tr("Inicio");
+                        checked: root.page == 0 && root.at-home;
+                        clicked => { root.go-home(); }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                    }
+                    url-entry := Entry {
+                        max-width: 760px;
+                        horizontal-stretch: 6;
+                        clearable: true;
+                        cleared => { self.focus(); }
+                        placeholder: @tr("Busca en YouTube o pega un enlace…");
+                        show-icon: true;
+                        icon: Icons.search;
+                        text <=> root.url;
+                        accepted(t) => {
+                            root.load-url(t);
+                            // Para recorrer los resultados con las flechas.
+                            keys.focus();
+                        }
+                        edited(t) => { root.url-edited(t); }
+                    }
+                    Button {
+                        show-icon: true;
+                        icon: Icons.paste;
+                        tooltip: @tr("Pegar y abrir");
+                        clicked => {
+                            url-entry.paste-replace();
+                            root.load-url(url-entry.text);
+                        }
+                    }
+                    Button {
+                        kind: ButtonKind.suggested;
+                        show-icon: true;
+                        icon: Icons.search;
+                        tooltip: @tr("Buscar o abrir el enlace (Intro)");
+                        clicked => { root.load-url(url-entry.text); }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                    }
+                    Button {
+                        kind: ButtonKind.flat;
+                        show-icon: true;
+                        icon: Icons.related;
+                        checked: root.show-related;
+                        enabled: root.has-media;
+                        tooltip: @tr("Canal y vídeos relacionados");
+                        clicked => {
+                            if root.show-related {
+                                root.sidebar-visible = false;
+                            } else {
+                                root.sidebar-mode = 0;
+                                root.sidebar-visible = true;
+                            }
+                        }
+                    }
+                    Button {
+                        kind: ButtonKind.flat;
+                        show-icon: true;
+                        icon: Icons.download;
+                        checked: root.show-downloads;
+                        tooltip: root.active-downloads > 0 ? @tr("Descargas ({} en curso)", root.active-downloads) : @tr("Descargar");
+                        clicked => {
+                            if root.show-downloads {
+                                root.sidebar-visible = false;
+                            } else {
+                                root.sidebar-mode = 1;
+                                root.sidebar-visible = true;
+                            }
+                        }
+                    }
+                    menu-btn := Button {
+                        kind: ButtonKind.flat;
+                        show-icon: true;
+                        icon: Icons.menu;
+                        tooltip: @tr("Menú principal");
+                        clicked => { menu.show(); }
+                    }
+                }
+                Separator {
+                    y: parent.height - 1px;
+                }
+
+                menu := PopupWindow {
+                    x: parent.width - self.width - 10px;
+                    y: parent.height - 2px;
+                    // Más ancho con letra grande (sin salirse de la ventana).
+                    width: min(parent.width - 20px, max(290px, Theme.font-size * 19.5));
+                    // Los botones de tamaño se pulsan varias veces seguidas.
+                    close-policy: PopupClosePolicy.close-on-click-outside;
+                    Popover {
+                        VerticalLayout {
+                            padding: 6px;
+                            if root.signed-in: HorizontalLayout {
+                                padding: 8px;
+                                padding-left: 10px;
+                                spacing: 10px;
+                                Avatar {
+                                    width: 32px;
+                                    source: root.account-avatar;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Text {
+                                        text: root.account-name != "" ? root.account-name : @tr("Cuenta de Google");
+                                        color: Theme.window-fg;
+                                        font-size: Theme.font-size;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: @tr("Sesión iniciada");
+                                        color: Theme.dim-fg;
+                                        font-size: Theme.caption-size;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Button {
+                                        text: @tr("Salir");
+                                        kind: ButtonKind.flat;
+                                        tooltip: @tr("Cerrar sesión en esta app (no en el navegador)");
+                                        // Antes de cerrar el menú: al cerrarse desaparece este bloque.
+                                        clicked => {
+                                            root.sign-out();
+                                            menu.close();
+                                        }
+                                    }
+                                }
+                            }
+                            if !root.signed-in: MenuRow {
+                                text: @tr("Iniciar sesión con Google…");
+                                icon: Icons.avatar;
+                                activated => {
+                                    root.open-account();
+                                    menu.close();
+                                }
+                            }
+                            Separator { }
+                            Rectangle {
+                                height: 40px;
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 12px;
+                                    Text {
+                                        text: @tr("Idioma");
+                                        color: Theme.window-fg;
+                                        font-size: Theme.font-size;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        ToggleGroup {
+                                            items: [{ title: root.languages[0] }, { title: root.languages[1] }];
+                                            current <=> root.language;
+                                            changed-tab(i) => { root.language-changed(i); }
+                                        }
+                                    }
+                                }
+                            }
+                            StepperRow {
+                                text: @tr("Texto e iconos");
+                                value: round(root.zoom * 100) + " %";
+                                step(d) => { root.change-zoom(d); }
+                                reset => { root.change-zoom(0); }
+                            }
+                            StepperRow {
+                                text: @tr("Miniaturas");
+                                value: round(root.thumb-size / 232 * 100) + " %";
+                                step(d) => { root.resize-thumbs(d); }
+                                reset => { root.thumb-size = 232; }
+                            }
+                            Rectangle {
+                                height: max(40px, shorts-label.preferred-height + 14px);
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    shorts-label := Text {
+                                        text: @tr("Mostrar Shorts");
+                                        color: Theme.window-fg;
+                                        font-size: Theme.font-size;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Switch {
+                                            label: @tr("Mostrar Shorts");
+                                            checked <=> root.show-shorts;
+                                            toggled(v) => { root.show-shorts-changed(v); }
+                                        }
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                padding-top: 6px;
+                                padding-bottom: 8px;
+                                spacing: 6px;
+                                Text {
+                                    text: @tr("Vídeo");
+                                    color: Theme.window-fg;
+                                    font-size: Theme.font-size;
+                                }
+                                ToggleGroup {
+                                    items: [{ title: @tr("Automático") }, { title: @tr("Calidad") }, { title: @tr("Ligero") }];
+                                    current <=> root.performance;
+                                    changed-tab(i) => { root.performance-changed(i); }
+                                }
+                                Text {
+                                    text: root.performance == 1 ? @tr("VP9 hasta 1080p y el mejor escalado.")
+                                        : root.light-active ? @tr("Para equipos modestos: H.264 hasta 720p y escalado sencillo.")
+                                        : @tr("Calidad alta; pasa a ligero si el equipo no da abasto.");
+                                    color: Theme.dim-fg;
+                                    font-size: Theme.caption-size;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            Rectangle {
+                                height: max(40px, antibot-layout.preferred-height + 14px);
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 8px;
+                                    antibot-layout := VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        Text {
+                                            text: @tr("Protección contra bloqueos");
+                                            color: Theme.window-fg;
+                                            font-size: Theme.font-size;
+                                        }
+                                        Text {
+                                            text: root.antibot-busy ? @tr("Descargando (~50 MB)…")
+                                                : @tr("Evita los «no eres un robot» y los cortes; gasta más RAM.");
+                                            color: Theme.dim-fg;
+                                            font-size: Theme.caption-size;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        if root.antibot-busy: Spinner { }
+                                        if !root.antibot-busy: Switch {
+                                            label: @tr("Protección contra bloqueos");
+                                            checked: root.antibot;
+                                            toggled(v) => {
+                                                if v {
+                                                    // Primero el aviso; se activa si se acepta.
+                                                    self.checked = false;
+                                                    root.antibot-ask = true;
+                                                    menu.close();
+                                                } else {
+                                                    root.antibot = false;
+                                                    root.antibot-changed(false);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            MenuRow {
+                                text: @tr("Apariencia de los subtítulos…");
+                                icon: Icons.subtitles;
+                                activated => {
+                                    root.subtitle-style-open = true;
+                                    menu.close();
+                                }
+                            }
+                            Separator { }
+                            MenuRow {
+                                text: @tr("Abrir carpeta de descargas");
+                                icon: Icons.folder-open;
+                                activated => {
+                                    menu.close();
+                                    root.open-folder();
+                                }
+                            }
+                            MenuRow {
+                                text: @tr("Borrar historial");
+                                icon: Icons.history;
+                                activated => {
+                                    menu.close();
+                                    root.clear-history();
+                                }
+                            }
+                            MenuRow {
+                                text: @tr("Actualizar yt-dlp");
+                                icon: Icons.refresh;
+                                activated => {
+                                    menu.close();
+                                    root.update-ytdlp();
+                                }
+                            }
+                            Separator { }
+                            MenuRow {
+                                text: @tr("Acerca de YT-MPV");
+                                icon: Icons.info;
+                                activated => {
+                                    menu.close();
+                                    root.about-open = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- Contenido ---------------------------------------------------
+            HorizontalLayout {
+                vertical-stretch: 1;
+                Rectangle {
+                horizontal-stretch: 1;
+                player := PlayerView {
+                    visible: root.page == 1;
+                    frame: root.video-frame;
+                    has-media: root.has-media;
+                    video-ready: root.video-ready;
+                    poster: root.poster;
+                    seek-frame: root.seek-frame;
+                    seek-hover(t) => { root.seek-hover(t); }
+                    chapters: root.chapters;
+                    chapter-at(t) => { root.chapter-at(t) }
+                    loading: root.loading;
+                    error-text: root.player-error;
+                    offer-sign-in: root.player-offer-sign-in && !root.signed-in;
+                    media-title: root.media-title;
+                    paused: root.paused;
+                    position: root.position;
+                    duration: root.duration;
+                    cache-end: root.cache-end;
+                    volume: root.volume;
+                    muted: root.muted;
+                    fullscreen: root.fullscreen;
+                    qualities: root.playback-qualities;
+                    quality-index <=> root.playback-quality;
+                    speeds: root.speeds;
+                    speed-index <=> root.speed-index;
+                    subtitles: root.subtitles;
+                    subtitle-index <=> root.subtitle-index;
+                    subtitle-short: root.subtitle-short;
+                    set-subtitle(i) => { root.set-subtitle(i); }
+                    subtitle-lift(f) => { root.subtitle-lift(f); }
+                    toggle-pause => { root.toggle-pause(); }
+                    seek-to(v) => { root.seek-to(v); }
+                    seek-relative(v) => { root.seek-relative(v); }
+                    set-volume(v) => { root.set-volume(v); }
+                    toggle-mute => { root.toggle-mute(); }
+                    toggle-fullscreen => { root.toggle-fullscreen(); }
+                    set-quality(i) => { root.set-playback-quality(i); }
+                    set-speed(i) => { root.set-speed(i); }
+                    retry => { root.retry-playback(); }
+                    sign-in => { root.open-account(); }
+                    live-dvr: root.live-dvr;
+                    live-margin: root.live-margin;
+                    go-live => { root.go-live(); }
+                    clicked => { root.focus-player(); }
+                    short-mode: root.short-mode;
+                    short-has-prev: root.short-has-prev;
+                    short-has-next: root.short-has-next;
+                    step-short(d) => { root.step-short(d); }
+                }
+                sidebar := Sidebar {
+                    visible: root.page == 0;
+                    // Con poco sitio, plegada (como YouTube).
+                    fits: parent.width >= 720px;
+                    expanded: root.sidebar-open && self.fits;
+                    open-width: root.side-width * 1px;
+                    height: browse.height;
+                    x: 0;
+                    y: 0;
+                    hide-shorts: !root.show-shorts;
+                    section: root.side-section;
+                    channels: root.side-channels;
+                    show-channels: root.side-show-channels;
+                    // Al abrir una página, las flechas pasan a ella.
+                    section-selected(i) => {
+                        root.focus-player();
+                        root.side-section-selected(i);
+                    }
+                    channel-selected(i) => {
+                        root.focus-player();
+                        root.side-channel-selected(i);
+                    }
+                    opened => { root.side-opened(); }
+                    filter(t) => { root.side-filter(t); }
+                    visible-channels(first, end) => { root.side-visible-channels(first, end); }
+                }
+                browse := BrowseView {
+                    visible: root.page == 0;
+                    background-clicked => { keys.focus(); }
+                    height: parent.height - (root.has-media ? 62px : 0px);
+                    x: sidebar.width;
+                    width: parent.width - sidebar.width;
+                    y: 0;
+                    items: root.browse-items;
+                    rows: root.browse-rows;
+                    cols-changed(n) => { root.browse-cols-changed(n); }
+                    state: root.browse-state;
+                    error-text: root.browse-error;
+                    empty-title: root.browse-empty-title;
+                    empty-text: root.browse-empty-text;
+                    empty-icon: root.browse-empty-icon;
+                    loading-more: root.browse-loading-more;
+                    has-more: root.browse-has-more;
+                    title: root.browse-title;
+                    subtitle: root.browse-subtitle;
+                    avatar: root.browse-avatar;
+                    show-avatar: root.browse-show-avatar;
+                    can-follow: root.browse-can-follow;
+                    following: root.browse-following;
+                    tabs: root.browse-tabs;
+                    tab <=> root.browse-tab;
+                    scroll-y <=> root.browse-scroll;
+                    query: root.browse-query;
+                    can-search: root.browse-show-avatar;
+                    vertical: root.browse-vertical;
+                    thumb-size: root.thumb-size;
+                    search(q) => { root.browse-search(q); }
+                    visible-cards(first, end) => { root.browse-visible(first, end); }
+                    resize-thumbs(d) => { root.resize-thumbs(d); }
+                    open(i) => { root.open-card(i); }
+                    hover(i) => { root.hover-card(i); }
+                    hover-end => { root.hover-end(); }
+                    preview-index: root.preview-related ? -1 : root.preview-index;
+                    preview-frame: root.preview-frame;
+                    open-channel(i) => { root.open-card-channel(i); }
+                    load-more => { root.browse-load-more(); }
+                    tab-selected(i) => { root.browse-tab-selected(i); }
+                    toggle-follow => { root.browse-toggle-follow(); }
+                    retry => { root.browse-retry(); }
+                    offline: root.offline;
+                    show-downloads => { root.open-downloaded(); }
+                }
+                // Tirador de la barra lateral: estrecharla del todo la pliega.
+                if root.page == 0 && sidebar.fits: PanelGrip {
+                    x: sidebar.width - self.width / 2;
+                    y: 0;
+                    height: sidebar.height;
+                    dragged(x) => {
+                        let open = x > 150px;
+                        if open {
+                            root.side-width = max(190, min(400, x / 1px));
+                        }
+                        if open != root.sidebar-open {
+                            root.sidebar-open = open;
+                            root.sidebar-toggled(open);
+                        }
+                    }
+                    reset => { root.side-width = 236; }
+                }
+                if root.page == 0 && root.has-media: MiniPlayer {
+                    y: parent.height - self.height;
+                    title: root.media-title;
+                    paused: root.paused;
+                    loading: root.loading;
+                    toggle-pause => { root.toggle-pause(); }
+                    show-video => { root.show-watch(); }
+                    close => { root.close-media(); }
+                    hovered(on) => { root.mini-player-hovered(on); }
+                }
+                }
+                if root.show-related || root.show-downloads: Rectangle {
+                    width: 1px;
+                    background: Theme.separator;
+                }
+                if root.show-related: RelatedPanel {
+                    width: root.panel-w;
+                    visible-cards(first, end) => { root.related-visible(first, end); }
+                    state: root.related-state;
+                    error-text: root.related-error;
+                    offline: root.offline;
+                    title: root.watch-title;
+                    channel: root.watch-channel;
+                    subscribers: root.watch-subscribers;
+                    avatar: root.watch-avatar;
+                    meta: root.watch-meta;
+                    description: root.watch-description;
+                    has-description: root.watch-has-description;
+                    timestamp-clicked(link) => {
+                        root.focus-player();
+                        root.open-timestamp(link);
+                    }
+                    can-follow: root.watch-can-follow;
+                    following: root.watch-following;
+                    items: root.related-items;
+                    rows: root.related-rows;
+                    loading-more: root.related-loading-more;
+                    has-more: root.related-has-more;
+                    open(i) => { root.open-related(i); }
+                    hover(i) => { root.hover-related(i); }
+                    hover-end => { root.hover-end(); }
+                    preview-index: root.preview-related ? root.preview-index : -1;
+                    preview-frame: root.preview-frame;
+                    open-channel => { root.open-watch-channel(); }
+                    toggle-follow => { root.watch-toggle-follow(); }
+                    load-more => { root.related-load-more(); }
+                    retry => { root.related-retry(); }
+                }
+                if root.show-downloads: SidePanel {
+                    width: root.panel-w;
+                    info-state: root.info-state;
+                    info-title: root.info-title;
+                    info-subtitle: root.info-subtitle;
+                    info-error: root.info-error;
+                    tab <=> root.panel-tab;
+                    video-qualities: root.video-qualities;
+                    video-quality <=> root.video-quality;
+                    containers: root.containers;
+                    video-container <=> root.video-container;
+                    prefer-h264 <=> root.prefer-h264;
+                    dl-subtitles: root.dl-subtitles;
+                    dl-subtitle-index <=> root.dl-subtitle-index;
+                    save-subtitles => { root.save-subtitles(); }
+                    embed-meta <=> root.embed-meta;
+                    audio-formats: root.audio-formats;
+                    audio-format <=> root.audio-format;
+                    audio-qualities: root.audio-qualities;
+                    audio-quality <=> root.audio-quality;
+                    audio-lossy: root.audio-lossy;
+                    formats: root.formats;
+                    selected-format <=> root.selected-format;
+                    download-dir: root.download-dir;
+                    downloads: root.downloads;
+                    active-downloads: root.active-downloads;
+                    ytdlp-ok: root.ytdlp-ok;
+                    ytdlp-outdated: root.ytdlp-outdated;
+                    ytdlp-busy: root.ytdlp-busy;
+                    has-ffmpeg: root.has-ffmpeg;
+                    download-video => { root.download-video(); }
+                    download-audio => { root.download-audio(); }
+                    download-format(id, v) => { root.download-format(id, v); }
+                    choose-folder => { root.choose-folder(); }
+                    open-folder => { root.open-folder(); }
+                    install-ytdlp => { root.install-ytdlp(); }
+                    retry-info => { root.retry-info(); }
+                    cancel-download(id) => { root.cancel-download(id); }
+                    remove-download(id) => { root.remove-download(id); }
+                    open-download(id) => { root.open-download(id); }
+                    reveal-download(id) => { root.reveal-download(id); }
+                    clear-downloads => { root.clear-downloads(); }
+                }
+            }
+        }
+    }
+
+    // --- Tirador del panel derecho ---------------------------------------------
+    // Arrastrarlo cambia el ancho del panel; llevarlo hasta el borde lo cierra.
+    // Con el panel cerrado queda una pestaña para volver a sacarlo.
+    PanelGrip {
+        open: root.show-related || root.show-downloads;
+        visible: !root.fullscreen;
+        height: self.open ? root.height - 52px : 64px;
+        x: self.open ? root.width - root.panel-w - 8px : root.width - self.width;
+        y: self.open ? 52px : 52px + (root.height - 52px - self.height) / 2;
+        dragged(x) => {
+            let w = (root.width - x) / 1px;
+            root.sidebar-visible = w > 170;
+            if w > 170 {
+                root.panel-width = max(300, min(root.width / 1px - 320, w));
+            }
+        }
+        clicked => { root.sidebar-visible = true; }
+        reset => { root.panel-width = 390; }
+    }
+
+    // --- Aviso emergente (AdwToast) -----------------------------------------
+    if root.toast-text != "": Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 24px;
+        width: min(parent.width - 48px, toast-label.preferred-width + 40px);
+        height: 42px;
+        border-radius: 21px;
+        background: Theme.dark ? #3d3d42f2 : #2e2e33f2;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000060;
+        toast-label := Text {
+            text: root.toast-text;
+            color: #ffffff;
+            font-size: Theme.font-size;
+            overflow: elide;
+            width: parent.width - 40px;
+            horizontal-alignment: center;
+        }
+        TouchArea {
+            clicked => { root.toast-text = ""; }
+        }
+    }
+
+    // --- Iniciar sesión ----------------------------------------------------------
+    if root.account-open: Rectangle {
+        background: #00000080;
+        TouchArea {
+            clicked => {
+                if !root.account-busy {
+                    root.account-open = false;
+                }
+            }
+        }
+        Rectangle {
+            width: min(parent.width - 40px, 440px);
+            height: login.preferred-height;
+            border-radius: 16px;
+            background: Theme.popover-bg;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000080;
+            TouchArea { }
+            login := VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Text {
+                    text: @tr("Iniciar sesión con Google");
+                    color: Theme.window-fg;
+                    font-size: Theme.title-size;
+                    font-weight: 700;
+                }
+                Text {
+                    text: @tr("En el móvil o en cualquier navegador, abre google.com/device e introduce este código. Verás tus recomendaciones («Para ti») y tus suscripciones.");
+                    color: Theme.dim-fg;
+                    font-size: Theme.small-size;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    height: code-row.preferred-height;
+                    border-radius: 12px;
+                    background: Theme.button-bg;
+                    code-row := HorizontalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+                        if root.account-code == "" && root.account-code-error == "": Spinner { }
+                        code-text := TextInput {
+                            text: root.account-code != "" ? root.account-code : root.account-code-error != "" ? "—" : @tr("Pidiendo código…");
+                            read-only: true;
+                            color: root.account-code != "" ? Theme.window-fg : Theme.dim-fg;
+                            font-size: root.account-code != "" ? Theme.title-size * 1.4 : Theme.font-size;
+                            font-weight: 700;
+                            letter-spacing: root.account-code != "" ? 2px : 0px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            wrap: word-wrap;
+                        }
+                        if root.account-code != "": VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: @tr("Copiar");
+                                clicked => {
+                                    code-text.select-all();
+                                    code-text.copy();
+                                    code-text.clear-selection();
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.account-code != "" && root.account-code-error == "": HorizontalLayout {
+                    spacing: 8px;
+                    Spinner { }
+                    Text {
+                        text: @tr("Esperando a que lo confirmes…");
+                        color: Theme.dim-fg;
+                        font-size: Theme.small-size;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        wrap: word-wrap;
+                    }
+                }
+                if root.account-code-error != "": Text {
+                    text: root.account-code-error;
+                    color: Theme.error;
+                    font-size: Theme.small-size;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button {
+                        text: @tr("Abrir google.com/device");
+                        kind: ButtonKind.suggested;
+                        enabled: root.account-code != "";
+                        clicked => { root.open-device-page(); }
+                    }
+                    if root.account-code-error != "": Button {
+                        text: @tr("Pedir otro código");
+                        clicked => { root.new-code(); }
+                    }
+                }
+                Text {
+                    text: @tr("Tu contraseña sólo la ve Google. En tu cuenta el permiso aparece como «YouTube on TV»; puedes quitarlo allí o cerrando la sesión aquí.");
+                    color: Theme.dim-fg;
+                    font-size: Theme.caption-size;
+                    wrap: word-wrap;
+                }
+                Separator { }
+                browsers-toggle := Button {
+                    property <bool> open;
+                    text: self.open ? @tr("Ocultar navegadores") : @tr("Usar la sesión de un navegador de este equipo…");
+                    kind: ButtonKind.flat;
+                    clicked => { self.open = !self.open; }
+                }
+                if browsers-toggle.open: Text {
+                    text: @tr("Hace falta para ver vídeos con restricción de edad o para miembros. Entra en youtube.com con tu cuenta en ese navegador y elígelo aquí; sólo se copian las cookies de youtube.com.");
+                    color: Theme.dim-fg;
+                    font-size: Theme.caption-size;
+                    wrap: word-wrap;
+                }
+                if browsers-toggle.open && root.browsers.length == 0: Text {
+                    text: @tr("No se ha encontrado ningún navegador compatible (Firefox, Chrome, Chromium, Brave, Edge, Vivaldi u Opera).");
+                    color: Theme.warning;
+                    font-size: Theme.small-size;
+                    wrap: word-wrap;
+                }
+                for b[i] in browsers-toggle.open ? root.browsers : []: Button {
+                    text: b;
+                    enabled: !root.account-busy;
+                    clicked => { root.sign-in(i); }
+                }
+                if root.account-busy: HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    Spinner { }
+                    Text {
+                        text: @tr("Leyendo la sesión del navegador…");
+                        color: Theme.dim-fg;
+                        font-size: Theme.small-size;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.account-error != "": Text {
+                    text: root.account-error;
+                    color: Theme.error;
+                    font-size: Theme.small-size;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    padding-top: 4px;
+                    if browsers-toggle.open: Button {
+                        text: @tr("Abrir youtube.com para entrar");
+                        kind: ButtonKind.flat;
+                        clicked => { root.open-login-page(); }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: @tr("Cancelar");
+                        enabled: !root.account-busy;
+                        clicked => { root.account-open = false; }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.subtitle-style-open: SubtitleStyleDialog {
+        style <=> root.subtitle-style;
+        changed => { root.subtitle-style-changed(); }
+        reset => { root.subtitle-style-reset(); }
+        close => { root.subtitle-style-open = false; }
+    }
+
+    // --- Aviso antes de activar la protección contra bloqueos -------------------
+    if root.antibot-ask: Rectangle {
+        background: #00000080;
+        TouchArea {
+            clicked => { root.antibot-ask = false; }
+        }
+        Rectangle {
+            width: min(460px, root.width - 32px);
+            height: antibot-ask-layout.preferred-height;
+            border-radius: 16px;
+            background: Theme.popover-bg;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000080;
+            TouchArea { }
+            antibot-ask-layout := VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Text {
+                    text: @tr("¿Activar la protección contra bloqueos?");
+                    color: Theme.window-fg;
+                    font-size: Theme.title-size;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: @tr("YouTube a veces pide confirmar que no eres un robot o corta los vídeos (error 403). Para evitarlo, YT-MPV puede ejecutar el código antirrobots de YouTube en un navegador simulado, como hace su web.");
+                    color: Theme.window-fg;
+                    font-size: Theme.small-size;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    border-radius: 10px;
+                    background: Theme.button-bg;
+                    height: antibot-cost.preferred-height;
+                    antibot-cost := VerticalLayout {
+                        padding: 12px;
+                        spacing: 6px;
+                        Text {
+                            text: @tr("Lo que cuesta:");
+                            color: Theme.window-fg;
+                            font-size: Theme.small-size;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: @tr("• Sólo actúa cuando YouTube bloquea un vídeo. Entonces usa unos 80 MB más de RAM durante un momento (se liberan enseguida) y ese vídeo tarda unos segundos más en empezar.\n• Descarga un programa de unos 50 MB (bgutil-pot, de código abierto), que se borra al desactivarla.");
+                            color: Theme.dim-fg;
+                            font-size: Theme.small-size;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                Text {
+                    text: @tr("Puedes desactivarla cuando quieras en el menú.");
+                    color: Theme.dim-fg;
+                    font-size: Theme.caption-size;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Button {
+                        text: @tr("Cancelar");
+                        pill: true;
+                        clicked => { root.antibot-ask = false; }
+                    }
+                    Button {
+                        text: @tr("Descargar y activar");
+                        pill: true;
+                        kind: ButtonKind.suggested;
+                        clicked => {
+                            root.antibot-ask = false;
+                            root.antibot-accept();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Acerca de -------------------------------------------------------------
+    if root.about-open: Rectangle {
+        background: #00000080;
+        TouchArea {
+            clicked => { root.about-open = false; }
+        }
+        Rectangle {
+            width: 380px;
+            height: about-layout.preferred-height;
+            border-radius: 16px;
+            background: Theme.popover-bg;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000080;
+            TouchArea { }
+            about-layout := VerticalLayout {
+                padding: 28px;
+                spacing: 10px;
+                HorizontalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../data/yt-mpv.svg");
+                        width: 96px;
+                        height: 96px;
+                    }
+                }
+                Text {
+                    text: "YT-MPV";
+                    color: Theme.window-fg;
+                    font-size: Theme.large-title-size;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: @tr("Versión {}", root.app-version);
+                    color: Theme.accent;
+                    font-size: Theme.small-size;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: @tr("Reproductor y descargador ligero de YouTube.\nProyecto personal sin ánimo de lucro.");
+                    color: Theme.dim-fg;
+                    font-size: Theme.small-size;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                Separator { }
+                Text {
+                    text: "mpv: " + root.mpv-version
+                        + "\nyt-dlp: " + (root.ytdlp-ok ? root.ytdlp-version : @tr("no instalado"))
+                        + "\nffmpeg: " + (root.has-ffmpeg ? @tr("disponible") : @tr("no encontrado"))
+                        + "\n" + @tr("Interfaz: Slint · Tema GTK del sistema");
+                    color: Theme.dim-fg;
+                    font-size: Theme.caption-size;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    padding-top: 6px;
+                    Button {
+                        text: @tr("Cerrar");
+                        pill: true;
+                        clicked => { root.about-open = false; }
+                    }
+                }
+            }
+        }
+    }
+}

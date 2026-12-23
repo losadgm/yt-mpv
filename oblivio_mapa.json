@@ -1,0 +1,11 @@
+{
+ "yt-mpv": "stream-shell",
+ "youtube.rs": "source_adapter_v1.rs",
+ "ytdlp.rs": "fetch_backend.rs",
+ "mpv.rs": "player_bridge.rs",
+ "youtube.com": "video-platform.example",
+ "github.com/<owner>/yt-mpv": "code-host",
+ "_forbidden": [],
+ "ytimg.com": "thumb-cdn.example",
+ "ytdlp-pot-provider-rs": "proof-token-provider"
+}

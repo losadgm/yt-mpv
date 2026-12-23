@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=YT-MPV
+GenericName=Reproductor y descargador de vídeos
+Comment=Reproduce vídeos de YouTube con mpv y descárgalos en el formato que quieras
+Exec=yt-mpv %U
+Icon=yt-mpv
+Terminal=false
+Categories=AudioVideo;Video;Player;GTK;
+Keywords=youtube;video;mpv;yt-dlp;descargar;download;
+StartupWMClass=yt-mpv

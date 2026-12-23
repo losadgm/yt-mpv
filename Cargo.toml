@@ -1,0 +1,50 @@
+[package]
+name = "yt-mpv"
+version = "0.3.5"
+edition = "2021"
+rust-version = "1.92"
+resolver = "3"
+
+[dependencies]
+glow = "0.18.0"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+libc = "0.2.191"
+raw-window-handle = "0.6"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+slint = { version = "~1.18", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "accessibility", "raw-window-handle-06", "unstable-winit-030"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
+# Slint pide GLX en X11; la copia de aquí prefiere EGL (un cambio en
+# `create_display`), que mpv necesita para no copiar cada fotograma por la RAM.
+[patch.crates-io]
+glutin-winit = { path = "vendor/glutin-winit" }
+
+[build-dependencies]
+slint-build = "~1.18"
+
+[profile.release]
+# «s» y LTO completo: un 30 % menos de ejecutable. Lo que se nota en velocidad
+# (descodificar miniaturas) se compila para ir rápido.
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.release.package.zune-jpeg]
+opt-level = 3
+[profile.release.package.image]
+opt-level = 3
+[profile.release.package.fdeflate]
+opt-level = 3
+
+# Para probar cambios: se compila en segundos (`cargo build --profile quick`).
+[profile.quick]
+inherits = "release"
+opt-level = 1
+lto = "off"
+codegen-units = 16
+incremental = true
+strip = false
