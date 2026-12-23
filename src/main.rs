@@ -13,6 +13,7 @@ mod net;
 mod portal;
 mod potoken;
 mod preview;
+mod proc;
 mod progress;
 mod sidebar;
 mod stream;
@@ -3262,9 +3263,17 @@ fn main() {
     }
     // Con panic=abort el proceso muere tras el gancho: es el último momento
     // para avisar.
+    let main_thread = std::thread::current().id();
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         default_hook(info);
+        // Barrido de emergencia antes de cualquier diálogo bloqueante, pero
+        // solo si el pánico es realmente fatal (compilado con abort) o del
+        // hilo principal; en compiles con unwind, un pánico de un hilo
+        // secundario no debe matar descargas sanas.
+        if cfg!(panic = "abort") || std::thread::current().id() == main_thread {
+            proc::emergency_sweep();
+        }
         let msg = info
             .payload()
             .downcast_ref::<&str>()
@@ -3281,6 +3290,7 @@ fn main() {
     }));
     if let Err(e) = run() {
         report_fatal(&e.to_string());
+        proc::emergency_sweep();
         std::process::exit(1);
     }
 }
@@ -3986,5 +3996,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(s) = surface.borrow_mut().take() {
         std::mem::forget(s);
     }
+    // --- Barrido de procesos ------------------------------------------------------
+    // Primero el ayudante residente (nada más lo cosecha); después, TERM+KILL
+    // a cualquier grupo vivo. Con esto los nietos de una descarga mueren en la
+    // salida limpia, algo que PDEATHSIG no alcanza a garantizar.
+    ytdlp::close_worker();
+    proc::sweep(Duration::from_millis(500));
     Ok(())
 }

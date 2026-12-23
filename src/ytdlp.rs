@@ -1840,6 +1840,7 @@ struct Worker {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
     waiting: Waiting,
+    group: crate::proc::GroupId,
     bin: PathBuf,
     /// Fecha del ejecutable: tras actualizar yt-dlp hay que cargarlo de nuevo.
     mtime: u64,
@@ -1882,8 +1883,9 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        // Grupo entero (el ayudante tiene hijos propios: yt-dlp y famlia);
+        // `reap` retiene el zombi para fijar el pgid durante el barrido.
+        let _ = crate::proc::reap(self.group, &mut self.child, true);
     }
 }
 
@@ -1910,13 +1912,16 @@ pub fn restart_worker() {
 }
 
 fn spawn_worker(bin: &Path) -> Option<Worker> {
-    let mut child = worker_command(bin)
-        .current_dir(crate::util::app_data_dir())
+    let mut cmd = worker_command(bin);
+    cmd.current_dir(crate::util::app_data_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::null());
+    // Grupo propio (se inscribe en el registro de procesos para el barrido de
+    // salida). Sin PDEATHSIG: depende del hilo lanzador, que puede ser efímero.
+    cmd.process_group(0);
+    let mut child = cmd.spawn().ok()?;
+    let group = crate::proc::register(child.id() as i32);
     let stdin = child.stdin.take()?;
     let stdout = BufReader::new(child.stdout.take()?);
     let waiting: Waiting = Arc::new(Mutex::new(Some(HashMap::new())));
@@ -1958,11 +1963,20 @@ fn spawn_worker(bin: &Path) -> Option<Worker> {
         child,
         stdin,
         waiting,
+        group,
         bin: bin.to_path_buf(),
         mtime: mtime_of(bin),
         served: 0,
         last_use: Instant::now(),
     })
+}
+
+/// Retira el ayudante residente en la salida normal: nada más lo cosecha y,
+/// sin este paso, el barrido usaría toda la gracia de espera.
+pub fn close_worker() {
+    if let Ok(mut slot) = WORKER.try_lock() {
+        *slot = None;
+    }
 }
 
 #[derive(Deserialize)]
@@ -2374,15 +2388,21 @@ pub enum DlEvent {
 }
 
 pub struct DownloadProcess {
-    pgid: i32,
+    group: crate::proc::GroupId,
     cancelled: Arc<AtomicBool>,
 }
 
 impl DownloadProcess {
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
-        unsafe {
-            libc::kill(-self.pgid, libc::SIGTERM);
+        // TERM al grupo; si algo lo ignora (ffmpeg aferrado), KILL al cabo de
+        // unos segundos. `signal` no hace nada si el grupo ya se cosechó.
+        if crate::proc::signal(self.group, libc::SIGTERM) {
+            let group = self.group;
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(3));
+                crate::proc::signal(group, libc::SIGKILL);
+            });
         }
     }
 }
@@ -2430,6 +2450,7 @@ pub fn spawn_download(
         .spawn()
         .map_err(|e| t!("No se pudo ejecutar yt-dlp: {}", e))?;
     let pgid = child.id() as i32;
+    let group = crate::proc::register(pgid);
     let cancelled = Arc::new(AtomicBool::new(false));
     let on_event = Arc::new(on_event);
     let last_error = Arc::new(Mutex::new(None::<String>));
@@ -2492,7 +2513,8 @@ pub fn spawn_download(
 
     let cancelled2 = cancelled.clone();
     std::thread::spawn(move || {
-        let status = child.wait();
+        // Espera reteniendo el pgid (zombi WNOWAIT) hasta barrer el grupo.
+        let status = crate::proc::reap(group, &mut child, cancelled2.load(Ordering::SeqCst));
         let _ = t_out.join();
         let _ = t_err.join();
         if cancelled2.load(Ordering::SeqCst) {
@@ -2514,7 +2536,7 @@ pub fn spawn_download(
         }
     });
 
-    Ok(DownloadProcess { pgid, cancelled })
+    Ok(DownloadProcess { group, cancelled })
 }
 
 // ---------------------------------------------------------------------------
