@@ -1971,6 +1971,16 @@ pub fn avatar_sized(url: &str, size: u32) -> String {
     url.to_string()
 }
 
+use crate::ids::ContentId;
+
+/// URL viva de la miniatura según la fuente (match exhaustivo: una fuente
+/// nueva exige decidir aquí cómo se llama su CDN de miniaturas).
+pub fn video_thumb_url(id: &ContentId) -> String {
+    match id.source {
+        crate::ids::SourceId::V1 => video_thumb(&id.id),
+    }
+}
+
 pub fn video_thumb(id: &str) -> String {
     format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg")
 }

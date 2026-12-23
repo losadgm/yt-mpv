@@ -586,7 +586,12 @@ impl State {
         let resume = || {
             ytdlp::youtube_id(url)
                 .filter(|_| !short && !live)
-                .and_then(|id| progress::resume(&id))
+                .and_then(|id| {
+                    progress::resume(&crate::ids::ContentId {
+                        source: crate::ids::SourceId::V1,
+                        id,
+                    })
+                })
         };
         self.resume_at.set(start.or_else(resume));
         // La app elige los flujos con la información del vídeo (que ya puede
@@ -669,7 +674,14 @@ impl State {
             .as_deref()
             .and_then(ytdlp::youtube_id)
         {
-            progress::note(&id, app.get_position() as f64, app.get_duration() as f64);
+            progress::note(
+                &crate::ids::ContentId {
+                    source: crate::ids::SourceId::V1,
+                    id,
+                },
+                app.get_position() as f64,
+                app.get_duration() as f64,
+            );
         }
         if save {
             self.progress_saved.set(Instant::now());
@@ -1912,10 +1924,13 @@ impl State {
                         // aquí: si ya se estaba reproduciendo, se vuelve a abrir.
                         let live_changed = st.apply_info(info);
                         if live_changed && !st.live.get() && st.resume_at.get().is_none() {
-                            st.resume_at.set(
-                                ytdlp::youtube_id(&url_for_play)
-                                    .and_then(|id| progress::resume(&id)),
-                            );
+                            st.resume_at
+                                .set(ytdlp::youtube_id(&url_for_play).and_then(|id| {
+                                    progress::resume(&crate::ids::ContentId {
+                                        source: crate::ids::SourceId::V1,
+                                        id,
+                                    })
+                                }));
                         }
                         if waiting || live_changed {
                             st.start_playback(&url_for_play, st.resume_at.take());
@@ -2114,7 +2129,7 @@ impl State {
             self.config.borrow().save();
         }
         if let Some(id) = library::id_of(path) {
-            library::save_thumbs(vec![id]);
+            library::save_thumbs(vec![crate::ids::ContentId::from(id)]);
         }
         on_ui(|st| st.library_changed());
     }

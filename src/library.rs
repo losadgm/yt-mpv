@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
+use crate::ids::ContentId;
+
 const VIDEO_EXT: [&str; 6] = ["mp4", "mkv", "webm", "mov", "m4v", "avi"];
 const AUDIO_EXT: [&str; 9] = [
     "m4a", "mp3", "opus", "ogg", "oga", "flac", "wav", "mka", "aac",
@@ -113,26 +115,26 @@ pub fn find(dirs: &[PathBuf], id: &str, audio: bool) -> Option<LocalFile> {
         .min_by_key(|f| f.audio_only)
 }
 
-fn thumb_path(id: &str) -> PathBuf {
+fn thumb_path(id: &ContentId) -> PathBuf {
     crate::util::app_data_dir()
         .join("thumbs")
-        .join(format!("{id}.jpg"))
+        .join(format!("{}.jpg", id.cache_key()))
 }
 
 /// Miniatura de un vídeo descargado: la guardada (sirve sin conexión) o la
-/// de YouTube.
-pub fn thumbnail(id: &str) -> String {
+/// de la fuente.
+pub fn thumbnail(id: &ContentId) -> String {
     let p = thumb_path(id);
     if p.is_file() {
         format!("file://{}", p.display())
     } else {
-        crate::youtube::video_thumb(id)
+        crate::youtube::video_thumb_url(id)
     }
 }
 
 /// Guarda las miniaturas que falten de esos vídeos (~15 KB cada una).
-pub fn save_thumbs(ids: Vec<String>) {
-    let missing: Vec<String> = ids
+pub fn save_thumbs(ids: Vec<ContentId>) {
+    let missing: Vec<ContentId> = ids
         .into_iter()
         .filter(|id| !thumb_path(id).is_file())
         .collect();
@@ -140,9 +142,10 @@ pub fn save_thumbs(ids: Vec<String>) {
         return;
     }
     std::thread::spawn(move || {
-        let _ = std::fs::create_dir_all(thumb_path("x").parent().unwrap());
+        let _ = std::fs::create_dir_all(thumb_path(&missing[0]).parent().unwrap());
         for id in missing {
-            let Ok(bytes) = crate::youtube::fetch_bytes(&crate::youtube::video_thumb(&id)) else {
+            let Ok(bytes) = crate::youtube::fetch_bytes(&crate::youtube::video_thumb_url(&id))
+            else {
                 return;
             };
             let _ = crate::util::write_atomic(&thumb_path(&id), &bytes);
@@ -153,6 +156,43 @@ pub fn save_thumbs(ids: Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thumbs_nombres_hostiles() {
+        // Exigido por la revisión: ningún id puede salirse de thumbs/.
+        // histÃ³rico: nombre DESNUDO (no se huerfanan las miniaturas viejas).
+        let legacy = ContentId::from("jNQXAC9IVRw".to_string());
+        assert_eq!(
+            thumb_path(&legacy),
+            crate::util::app_data_dir()
+                .join("thumbs")
+                .join("jNQXAC9IVRw.jpg")
+        );
+        // Hostiles: si escaparan, estarÃ­an fuera de thumbs/.
+        for crudo in [
+            "../x",
+            "..%2F..%2Fx",
+            "/etc/x",
+            "sp ace/slash",
+            "..",
+            "a\\b",
+            "",
+            "foo:bar",
+            "x/../y",
+        ] {
+            let cid = ContentId::from(crudo.to_string());
+            let p = thumb_path(&cid);
+            let dentro = p.starts_with(crate::util::app_data_dir().join("thumbs"));
+            let padre = p.parent().unwrap();
+            assert!(
+                dentro && padre == crate::util::app_data_dir().join("thumbs"),
+                "{crudo:?} -> {p:?} (padre {padre:?})"
+            );
+            let nombre = p.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(!nombre.contains('/'), "{crudo:?} -> {nombre:?}");
+            assert!(nombre.ends_with(".jpg"), "{crudo:?} -> {nombre:?}");
+        }
+    }
 
     #[test]
     fn names() {

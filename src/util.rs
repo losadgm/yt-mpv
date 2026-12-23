@@ -80,6 +80,23 @@ pub fn save_json<T: Serialize>(path: &Path, value: &T) {
 
 /// Escribe el archivo de una vez (en otro y luego renombrándolo): quien lo
 /// lea a la vez nunca lo ve a medias.
+pub fn write_durable(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    {
+        let mut f = std::fs::File::create(&part)?;
+        f.write_all(data)?;
+        // Volcado a disco ANTES del rename: sin él un corte de luz deja un
+        // fichero a medias (y aquí guardan el estado de la sesión).
+        f.sync_all()?;
+    }
+    std::fs::rename(&part, path)
+}
+
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;

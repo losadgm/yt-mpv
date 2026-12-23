@@ -477,7 +477,7 @@ fn card(it: &Item) -> Card {
 /// Parte vista del vídeo (la barra de su miniatura).
 fn progress(it: &Item) -> f32 {
     if it.kind == Kind::Video && !it.live {
-        crate::progress::fraction(&it.id)
+        crate::progress::fraction(&crate::ids::ContentId::from(it.id.clone()))
     } else {
         0.0
     }
@@ -877,7 +877,12 @@ impl State {
                 }
                 HomeSource::Downloads => {
                     let items = self.downloaded_items();
-                    crate::library::save_thumbs(items.iter().map(|i| i.id.clone()).collect());
+                    crate::library::save_thumbs(
+                        items
+                            .iter()
+                            .map(|i| crate::ids::ContentId::from(i.id.clone()))
+                            .collect(),
+                    );
                     self.apply_page(
                         gen,
                         Ok(Page {
@@ -1818,7 +1823,9 @@ impl State {
                 let size = crate::ytdlp::human_size(f.size as f64);
                 Item {
                     kind: Kind::Video,
-                    thumbnail: crate::library::thumbnail(&f.id),
+                    thumbnail: crate::library::thumbnail(&crate::ids::ContentId::from(
+                        f.id.clone(),
+                    )),
                     title: seen.map_or(f.title, |h| h.title.clone()),
                     channel: seen.map(|h| h.channel.clone()).unwrap_or_default(),
                     channel_id: seen.map(|h| h.channel_id.clone()).unwrap_or_default(),
