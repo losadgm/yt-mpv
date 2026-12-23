@@ -175,8 +175,7 @@ pub(crate) fn new_client() -> Client {
 }
 
 fn client() -> &'static Client {
-    static CLIENT: OnceLock<Client> = OnceLock::new();
-    CLIENT.get_or_init(new_client)
+    crate::source_rt::primary().client()
 }
 
 fn new_agent(family: ureq::config::IpFamily) -> ureq::Agent {
@@ -550,8 +549,10 @@ impl Client {
     /// la petición a Google se hace sin el cerrojo de la sesión, que también
     /// usa la interfaz (`signed_in`).
     fn bearer(&self, force_refresh: bool) -> Result<String, String> {
-        static TURN: Mutex<()> = Mutex::new(());
-        let _turn = TURN.lock().unwrap();
+        let _turn = crate::source_rt::primary()
+            .turn_api
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let old = match self.session.lock().unwrap().as_ref() {
             Some(Auth::Code(t)) => t.clone(),
             _ => return Err(crate::i18n::tr(SESSION_EXPIRED).into()),
@@ -779,8 +780,8 @@ fn tv_more(token: &str) -> Result<Page, String> {
 /// tiene) para no repetir la búsqueda, que va sin la cuenta: si no, quedaría
 /// en su historial.
 pub fn animated_preview(video_id: &str) -> Option<String> {
-    static FOUND: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
-    if let Some((_, url)) = FOUND.lock().unwrap().iter().find(|(id, _)| id == video_id) {
+    let found = &crate::source_rt::primary().found;
+    if let Some((_, url)) = found.lock().unwrap().iter().find(|(id, _)| id == video_id) {
         return Some(url.clone()).filter(|u| !u.is_empty());
     }
     let page = search_as(false, video_id, SearchFilter::Videos).ok()?;
@@ -790,7 +791,7 @@ pub fn animated_preview(video_id: &str) -> Option<String> {
         .find(|i| i.id == video_id)
         .map(|i| i.preview)
         .unwrap_or_default();
-    let mut found = FOUND.lock().unwrap();
+    let mut found = found.lock().unwrap();
     if found.len() >= 200 {
         found.remove(0);
     }

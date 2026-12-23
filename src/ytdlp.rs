@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex, TryLockError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -1591,7 +1591,9 @@ pub fn renewed_link(tools: &Tools, url: &str, id: &str, refused: &str) -> Option
         return cached;
     }
     forget_info(url);
-    NEW_VISIT.store(true, Ordering::Relaxed);
+    crate::source_rt::primary()
+        .new_visit
+        .store(true, Ordering::Relaxed);
     find(&fetch_info(tools, url).ok()?.0)
 }
 
@@ -1675,7 +1677,7 @@ const BOT_CHECK_TTL: Duration = Duration::from_secs(30 * 60);
 
 /// Última comprobación de robots y la VPN por la que se salía entonces
 /// (ver `vpn_name`).
-static BOT_CHECK: Mutex<Option<(Instant, Option<&'static str>)>> = Mutex::new(None);
+// INSERVIBLE: vive en `source_rt`.
 
 /// ¿Pide YouTube la comprobación de robots? Sólo para clasificar; el texto
 /// crudo del ayudante no debe salir de este módulo.
@@ -1773,18 +1775,23 @@ pub fn caption_failure(error: &str) -> Option<CaptionFailure> {
 fn note_error(error: &crate::fail::Fail) {
     if matches!(error, crate::fail::Fail::Challenge) {
         let vpn = vpn_name();
-        *BOT_CHECK.lock().unwrap() = Some((Instant::now(), vpn));
+        *crate::source_rt::primary().bot_check.lock().unwrap() = Some((Instant::now(), vpn));
     }
 }
 
 /// VPN reconocida en la última comprobación de robots (para el contexto del
 /// mensaje). La guarda [`note_error`]; la compone quien muestra.
 pub fn challenge_vpn() -> Option<&'static str> {
-    BOT_CHECK.lock().unwrap().and_then(|(_, vpn)| vpn)
+    crate::source_rt::primary()
+        .bot_check
+        .lock()
+        .unwrap()
+        .and_then(|(_, vpn)| vpn)
 }
 
 fn recent_bot_check() -> bool {
-    BOT_CHECK
+    crate::source_rt::primary()
+        .bot_check
         .lock()
         .unwrap()
         .is_some_and(|(t, _)| t.elapsed() < BOT_CHECK_TTL)
@@ -1974,7 +1981,7 @@ const WORKER_MAX_SERVED: u32 = 25;
 /// respuesta. None: el proceso ha terminado.
 type Waiting = Arc<Mutex<Option<HashMap<u64, (String, Vec<Sender<Arc<str>>>)>>>>;
 
-struct Worker {
+pub(crate) struct Worker {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
     waiting: Waiting,
@@ -1984,10 +1991,16 @@ struct Worker {
     mtime: u64,
     served: u32,
     last_use: Instant,
+    /// Jar de credenciales con el que se arrancó (relevo si cambia).
+    jar: Option<PathBuf>,
 }
 
 impl Worker {
-    fn idle(&self) -> bool {
+    pub(crate) fn jar_of(&self) -> Option<&Path> {
+        self.jar.as_deref()
+    }
+
+    pub(crate) fn is_idle(&self) -> bool {
         self.waiting
             .lock()
             .unwrap()
@@ -2030,8 +2043,7 @@ impl Drop for Worker {
 
 /// YouTube ha rechazado enlaces: la siguiente petición estrena sesión (ver
 /// `visit` en worker.py).
-static NEW_VISIT: AtomicBool = AtomicBool::new(false);
-static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
+// INSERVIBLES: NEW_VISIT y el hueco del ayudante viven en `source_rt`.
 
 /// yt-dlp desde Python con los ajustes de `worker.py`.
 fn worker_command(bin: &Path) -> Command {
@@ -2043,14 +2055,11 @@ fn worker_command(bin: &Path) -> Command {
 /// Cierra el yt-dlp residente (al cambiar algo que lo configura, como la
 /// protección contra bloqueos): la siguiente petición arranca otro.
 pub fn restart_worker() {
-    std::thread::spawn(|| {
-        if let Ok(mut slot) = WORKER.lock() {
-            *slot = None;
-        }
-    });
+    let slot = crate::source_rt::primary().slot(crate::source_rt::SourceId::Primary);
+    std::thread::spawn(move || drop(slot.try_take_if(|_, _| true)));
 }
 
-fn spawn_worker(bin: &Path) -> Option<Worker> {
+fn spawn_worker(bin: &Path, jar: Option<&Path>) -> Option<Worker> {
     let mut cmd = worker_command(bin);
     cmd.current_dir(crate::util::app_data_dir())
         .stdin(Stdio::piped())
@@ -2083,21 +2092,12 @@ fn spawn_worker(bin: &Path) -> Option<Worker> {
         // Sin proceso: los que esperan dejan de hacerlo.
         *replies.lock().unwrap() = None;
     });
-    // Cierra el proceso cuando lleva un rato sin usarse.
-    static REAPER: std::sync::Once = std::sync::Once::new();
-    REAPER.call_once(|| {
-        std::thread::spawn(|| loop {
-            std::thread::sleep(Duration::from_secs(20));
-            if let Ok(mut slot) = WORKER.try_lock() {
-                if slot
-                    .as_ref()
-                    .is_some_and(|w| w.last_use.elapsed() > WORKER_IDLE && w.idle())
-                {
-                    *slot = None;
-                }
-            }
-        });
-    });
+    // Un solo barrido para todos los huecos (idempotente).
+    crate::source_rt::start_reaper(
+        crate::source_rt::primary(),
+        Duration::from_secs(20),
+        WORKER_IDLE,
+    );
     Some(Worker {
         child,
         stdin,
@@ -2107,6 +2107,7 @@ fn spawn_worker(bin: &Path) -> Option<Worker> {
         mtime: mtime_of(bin),
         served: 0,
         last_use: Instant::now(),
+        jar: jar.map(Path::to_path_buf),
     })
 }
 
@@ -2114,12 +2115,9 @@ fn spawn_worker(bin: &Path) -> Option<Worker> {
 /// sin este paso, el barrido usaría toda la gracia de espera. El guarda del
 /// WORKER se suelta ANTES de dejar caer al Worker (su Drop mata el grupo).
 pub fn close_worker() {
-    let worker = match WORKER.try_lock() {
-        Ok(mut g) => g.take(),
-        Err(TryLockError::Poisoned(e)) => e.into_inner().take(),
-        Err(TryLockError::WouldBlock) => None, // ocupado: el barrido final lo cubre
-    };
-    drop(worker);
+    // Ocupado = en uso: el barrido de salida lo cubre (nunca bloquear aquí).
+    let _ = crate::source_rt::primary().close_all();
+    crate::source_rt::primary().set_closing(false);
 }
 
 #[derive(Deserialize)]
@@ -2142,24 +2140,26 @@ fn worker_extract(
     let mut args = tools.args(mode);
     args.extend(EXTRACT_ARGS.map(String::from));
     let lang = crate::i18n::current();
-    let request = serde_json::json!({ "args": args, "url": url, "bearer": tools.session_bearer(mode), "lang": lang, "renew": NEW_VISIT.swap(false, Ordering::Relaxed) }).to_string();
+    let request = serde_json::json!({ "args": args, "url": url, "bearer": tools.session_bearer(mode), "lang": lang, "renew": crate::source_rt::primary().new_visit.swap(false, Ordering::Relaxed) }).to_string();
     let asked = Instant::now();
-    let answer = {
-        let mut slot = WORKER.lock().ok()?;
-        if slot.as_ref().is_some_and(|w| {
-            w.bin != bin || w.mtime != mtime_of(&bin) || (w.served >= WORKER_MAX_SERVED && w.idle())
-        }) {
-            *slot = None;
-        }
-        if slot.is_none() {
-            *slot = Some(spawn_worker(&bin)?);
-        }
-        let answer = slot.as_mut().unwrap().send(request);
-        if answer.is_none() {
-            *slot = None;
-        }
-        answer?
-    };
+    let rt = crate::source_rt::primary();
+    let slot_ = rt.slot(crate::source_rt::SourceId::Primary);
+    // Relevo por binario/fecha/agotamiento: se saca y se descarta antes.
+    drop(slot_.try_take_if(|w, _| {
+        w.bin != bin || w.mtime != mtime_of(&bin) || (w.served >= WORKER_MAX_SERVED && w.is_idle())
+    }));
+    let spawn =
+        |jar: Option<&Path>| spawn_worker(&bin, jar).ok_or(crate::source_rt::RtError::Unavailable);
+    let answer: Option<Receiver<Arc<str>>> = slot_
+        .with(rt.closing_ref(), rt.now(), None, spawn, |w| {
+            // Ningún turno envuelve el hueco: el cerrojo se suelta ya.
+            match w.send(request) {
+                Some(rx) => crate::source_rt::Cycle::Clean(Some(rx)),
+                None => crate::source_rt::Cycle::Broken(None),
+            }
+        })
+        .ok()?;
+    let answer = answer?;
     // Sin respuesta: ha muerto o no funciona.
     let reply: WorkerReply = serde_json::from_str(&answer.recv().ok()?).ok()?;
     crate::dbg_log(&format!(

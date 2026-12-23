@@ -35,7 +35,7 @@ pub(crate) trait Reapable: Send {
     fn idle(&self) -> bool;
     /// Ruta del fichero de credenciales con el que se arrancó, si alguna.
     /// Cambiarla obliga a relevar el proceso.
-    fn jar(&self) -> Option<&std::path::Path>;
+    fn jar_path(&self) -> Option<&std::path::Path>;
 }
 
 /// Fuentes conocidas. El índice es estable: hay una aserción de compilación
@@ -70,8 +70,6 @@ pub(crate) enum Cycle<R> {
 pub(crate) enum RtError {
     /// La aplicación está cerrando: no se arranca nada nuevo.
     Closing,
-    /// El arranque del trabajador falló.
-    Spawn(std::io::Error),
     /// No se pudo arrancar (p. ej. el binario no está disponible).
     Unavailable,
 }
@@ -121,7 +119,7 @@ impl<W: Reapable> Slot<W> {
                 return Err(RtError::Closing);
             }
             st.last_use = now;
-            if st.worker.as_ref().is_some_and(|w| w.jar() != jar) {
+            if st.worker.as_ref().is_some_and(|w| w.jar_path() != jar) {
                 st.worker = None; // relevo: se deja caer fuera del cerrojo
             }
             st.worker.take() // el cerrojo se suelta aquí: la petición no lo retiene
@@ -182,6 +180,13 @@ fn slot_recheck<W>(closing: &AtomicBool, w: &W) -> Result<(), RtError> {
     Ok(())
 }
 
+/// Instancia de la fuente primaria (envoltorios y llamadores actuales).
+static PRIMARY_RT: OnceLock<Runtime<crate::ytdlp::Worker>> = OnceLock::new();
+
+pub(crate) fn primary() -> &'static Runtime<crate::ytdlp::Worker> {
+    PRIMARY_RT.get_or_init(|| Runtime::new(Box::new(Instant::now)))
+}
+
 /// Estado completo de una fuente.
 pub(crate) struct Runtime<W> {
     closing: AtomicBool,
@@ -222,6 +227,15 @@ impl<W: Reapable> Runtime<W> {
 
     pub(crate) fn closing(&self) -> bool {
         self.closing.load(Ordering::SeqCst)
+    }
+
+    /// El cerrojo de cierre, para `Slot::with`.
+    pub(crate) fn closing_ref(&self) -> &AtomicBool {
+        &self.closing
+    }
+
+    pub(crate) fn set_closing(&self, v: bool) {
+        self.closing.store(v, Ordering::SeqCst);
     }
 
     pub(crate) fn client(&self) -> &crate::youtube::Client {
@@ -279,12 +293,15 @@ pub(crate) fn start_reaper<W: Reapable + 'static>(
     REAPER.call_once(|| {
         std::thread::spawn(move || loop {
             std::thread::sleep(tick);
-            rt.reap_once(rt.now(), idle);
+            if !rt.closing() {
+                rt.reap_once(rt.now(), idle);
+            }
         });
     });
 }
 
 /// Marca única para nombres de ficheros temporales de credenciales.
+#[allow(dead_code)] // se usa desde creds (paso siguiente)
 pub(crate) fn unique_tag() -> u64 {
     static SALT: OnceLock<RandomState> = OnceLock::new();
     let mut h = SALT.get_or_init(RandomState::new).build_hasher();
@@ -295,6 +312,15 @@ pub(crate) fn unique_tag() -> u64 {
             .unwrap_or(0),
     );
     h.finish()
+}
+
+impl Reapable for crate::ytdlp::Worker {
+    fn idle(&self) -> bool {
+        self.is_idle()
+    }
+    fn jar_path(&self) -> Option<&std::path::Path> {
+        self.jar_of()
+    }
 }
 
 #[cfg(test)]
@@ -312,7 +338,7 @@ mod tests {
         fn idle(&self) -> bool {
             self.idle
         }
-        fn jar(&self) -> Option<&std::path::Path> {
+        fn jar_path(&self) -> Option<&std::path::Path> {
             self.jar.as_deref()
         }
     }
