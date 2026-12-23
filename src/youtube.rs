@@ -156,24 +156,27 @@ struct Context {
     visitor: String,
 }
 
-struct Client {
+pub(crate) struct Client {
     agent: ureq::Agent,
     context: Mutex<Option<Context>>,
     session: Mutex<Option<Auth>>,
     gl: String,
 }
 
+/// Construye un cliente (sin red: el agente sólo se configura).
+pub(crate) fn new_client() -> Client {
+    let gl = locale().1;
+    Client {
+        agent: new_agent(ureq::config::IpFamily::Any),
+        context: Mutex::new(None),
+        session: Mutex::new(None),
+        gl,
+    }
+}
+
 fn client() -> &'static Client {
     static CLIENT: OnceLock<Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        let gl = locale().1;
-        Client {
-            agent: new_agent(ureq::config::IpFamily::Any),
-            context: Mutex::new(None),
-            session: Mutex::new(None),
-            gl,
-        }
-    })
+    CLIENT.get_or_init(new_client)
 }
 
 fn new_agent(family: ureq::config::IpFamily) -> ureq::Agent {

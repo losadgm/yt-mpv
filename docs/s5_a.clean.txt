@@ -1,0 +1,18 @@
+TICKET A (design only, no code needed) - per-source runtime state replacing process-wide singletons
+PLATFORM: Rust desktop media shell, ~30 modules, single binary; player is an external process; UI toolkit (thread-affine, single UI thread) plus worker threads. RAM budget 200-400 MB total, so anything always-on is scrutinized; currently zero background threads except two short-lived ones started on demand.
+TODAY there is exactly ONE remote content source. Its state is process-wide:
+  struct Client { agent: HTTP agent, context: Mutex<Option<Ctx>>, session: Mutex<Option<Auth>>, gl: String }
+  fn client() -> &'static Client { static C: OnceLock<Client>; C.get_or_init(...) }
+  - Mutex-wrapped "turn" serializers (static TURN: Mutex<()>) serialize polite request bursts in two different modules (one for API calls, one for the fetch backend).
+  - static FOUND: Mutex<Vec<(String,String)>> cache id->stream url.
+  - static BOT_CHECK: Mutex<Option<(Instant, Option<&'static str>)>> - time-stamped "challenge seen" flag with 30 min TTL consulted before prefetch.
+  - static NEW_VISIT: AtomicBool consumed by the fetch backend ("renew session on next request").
+  - static WORKER: Mutex<Option<Worker>> slot holding a resident child process (python helper, line-JSON protocol over stdin/stdout, own process group, idle reaper thread started once via std::sync::Once that try_locks the slot every 20 s and drops the worker after 180 s idle; served>=25 also triggers respawn; close_worker() try_locks, takes it out and drops it OUTSIDE the lock because Worker::Drop kills its process group).
+GOAL: introduce a runtime container keyed by source id so a SECOND source (added in the next step, behind a trait+registry with lazy metadata) can hold its own agent/context/session/turn/caches without touching call sites again. Call sites today just call the free functions; UI code never sees these types.
+DELIVERABLES:
+1. Type shape + module split (proposed module runtime.rs): what groups into a per-source Runtime (agent, context, session, turn, FOUND, BOT_CHECK, NEW_VISIT, WORKER slot, reaper registration) and what stays global (process registry, reaper loop) and why.
+2. Ownership/lifetime: who owns instances, how a lookup by SourceId finds them without leaking, lazy creation with no I/O before first frame, teardown at app exit and per-source close_worker equivalent.
+3. Reaper problem: one thread must serve N slots without N threads; propose exact locking so try_lock of a busy slot is harmless and drop-outside-lock still holds; interaction with slot replacement during in-flight use.
+4. Migration order in <= 4 compiling commits, each reversible, preserving current behavior exactly when N=1 (no behavior change allowed; tests must stay green untouched).
+5. Hardest 3 pitfalls (lock order turn vs slot, reaper vs drop, OnceLock of what) with the mitigation for each.
+Constraints: no per-source thread at startup, no serde format change here, <=200 LOC, deterministic testability (injectable clock/idle), keep free functions as thin forwarding wrappers during migration.

@@ -1,0 +1,11 @@
+TICKET B (design only) - per-source credential store module
+PLATFORM: Rust desktop app, single binary, one remote source today. Credentials it actually has: (1) a cookie jar text file (Netscape format, written once by importing browser cookies; read by an external helper process, loaded by path), (2) in-memory session/auth tokens refreshed at runtime (opaque struct Auth: visitor/id/turn), (3) a bearer string derived from the account session and handed to the helper per request.
+TODAY: fixed paths under a config dir (join("cookies.txt")-style constants, one file name per artifact); no permissions handling beyond mkdir; absence simply means "anonymous"; tokens are memory-only and rebuilt by network calls.
+GOAL: src/creds.rs module owning per-source credential artifact location + read/write API, so a second source (next step) declares its own credential kinds/paths without touching call sites.
+DELIVERABLES:
+1. Data model: how a source declares which credential artifacts it uses (kind, file name, format, sensitivity) without a dynamic plugin layer; compile-time table per source vs generic keyed paths - recommend one.
+2. Path scheme under the config dir per source + backward-compatible migration of the existing fixed names for the primary source (file moves vs first-write-only vs symlink; must not break the running app or the helper that receives an absolute path).
+3. Read/write contract: atomic write + fsync, 0600 on files and 0700 dir, absence semantics per kind, corrupt jar handling, and who validates format (writer, reader, or neither).
+4. Token lifetime API: what creds owns vs what stays in the per-source runtime (see twin ticket: runtime holds session Mutex), i.e. is creds purely on-disk or does it also mint/refresh? Recommend the cleanest split and the risk if tokens leak into logs/argv (the helper gets a bearer on stdin JSON, cookies by path).
+5. Top 3 failure modes (jar half-written, dir on wrong filesystem, second source sharing a token that belongs to the first) with mitigations.
+Constraints: <=120 LOC for creds.rs, no new dependencies, no behavior change for the primary source, deterministic tests on temp dirs.
