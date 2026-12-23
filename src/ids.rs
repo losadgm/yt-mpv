@@ -51,6 +51,7 @@ pub struct ContentId {
     pub id: String,
 }
 
+#[cfg(test)]
 impl From<&str> for ContentId {
     fn from(s: &str) -> Self {
         Self::from(s.to_string())
@@ -75,11 +76,10 @@ impl From<String> for ContentId {
 
 impl From<ContentId> for String {
     fn from(c: ContentId) -> String {
-        // Un id LEGACY que lleva dentro «clave:…» se escapa con prefijo para
-        // que la lectura no lo confunda con otro contenido.
-        let ambiguo =
-            c.id.split_once(':')
-                .is_some_and(|(k, _)| SourceId::from_key(k).is_some());
+        // Cualquier id con dos puntos se escapa con prefijo: un id desnudo no
+        // lleva nunca «:», así que la forma de cadena no depende de qué claves
+        // conozca ESTA compilación (prefijos desconocidos incluidos).
+        let ambiguo = c.id.contains(':');
         if c.source == SourceId::LEGACY && !ambiguo {
             c.id
         } else {
@@ -100,11 +100,11 @@ impl ContentId {
     /// las carpetas existentes; todo lo demás se escapa con la fuente delante.
     pub fn cache_key(&self) -> String {
         let historico = self.source == SourceId::LEGACY
-            && !self.id.contains(':')
+            && !self.id.is_empty()
             && self
                 .id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
         if historico {
             return self.id.clone();
         }
@@ -112,7 +112,9 @@ impl ContentId {
             .id
             .chars()
             .map(|c| {
-                if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                // El punto también se escapa: sin él no hay ruta relativa
+                // («..») ni extensión fingida en nombres de caché.
+                if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
                     c.to_string()
                 } else {
                     format!("%{:02X}", c as u32)
@@ -200,8 +202,8 @@ mod tests {
         let canonicas = [
             "abcdefghijk",
             "abcdefghijk",
-            "a:b:c",
-            "zz:desconocido",
+            "v1:a:b:c",
+            "v1:zz:desconocido",
             "a-b_c-D-E-F-G",
         ];
         for (original, canon) in viajes.iter().zip(canonicas) {
@@ -222,6 +224,39 @@ mod tests {
             id: "v1:duplicado".into(),
         };
         assert_eq!(String::from(cid), "v1:v1:duplicado");
+    }
+
+    #[test]
+    fn casos_limite_de_identidad() {
+        // Escapado exigido: «foo:bar» no puede quedar desnudo («foo» podría
+        // convertirse en fuente algún día y cambiarle el sentido).
+        let cid: ContentId = "foo:bar".into();
+        assert_eq!(String::from(cid.clone()), "v1:foo:bar");
+        assert_eq!(
+            ContentId::from(String::from(&String::from(cid.clone()))),
+            cid
+        );
+        // cache_key NUNCA vacía (un join("") borraría la caché entera).
+        assert_eq!(
+            ContentId {
+                source: SourceId::LEGACY,
+                id: "".into()
+            }
+            .cache_key(),
+            "v1~"
+        );
+        let vacio_pref: ContentId = "v1:".into();
+        assert_eq!(vacio_pref.id, "");
+        assert_eq!(vacio_pref.cache_key(), "v1~");
+        // Los históricos conservan SU nombre exacto de carpeta.
+        assert_eq!(
+            ContentId {
+                source: SourceId::LEGACY,
+                id: "jNQXAC9IVRw".into()
+            }
+            .cache_key(),
+            "jNQXAC9IVRw"
+        );
     }
 
     #[test]

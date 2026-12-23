@@ -5,7 +5,7 @@
 
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 static OFFLINE: AtomicBool = AtomicBool::new(false);
@@ -103,22 +103,63 @@ fn reachable_v6() -> bool {
 }
 
 /// Descarga un recurso directo (GitHub, CDNs de herramientas) a un fichero.
+///
 /// Genérico a propósito: los binarios que la app se baja no son contenido de
-/// ninguna fuente, así que no pasa por el cliente de éstas.
+/// ninguna fuente, así que no pasa por el cliente de éstas. Escribe en
+/// `dest.part.dl` y renombra al acabar: si algo falla, `dest` queda intacto y
+/// sin sobrantes. Serializada: dos descargas del mismo destino no se pisan.
 pub fn download_to(url: &str, dest: &std::path::Path) -> Result<(), String> {
-    static AGENTE: OnceLock<ureq::Agent> = OnceLock::new();
-    let agent = AGENTE.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(600)))
+    use std::io::{Read, Write};
+    static FILA: Mutex<()> = Mutex::new(());
+    let _turno = FILA.lock().unwrap_or_else(|e| e.into_inner());
+    let part = dest.with_extension("part.dl");
+    let resultado = (|| -> Result<(), String> {
+        // Agente POR LLAMADA: un OnceLock helaría el proxy que hubiera en el
+        // entorno; son descargas raras (arranque e instalación manual).
+        let agente: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(30)))
+            .timeout_recv_body(Some(Duration::from_secs(600)))
+            .user_agent(concat!("yt-mpv/", env!("CARGO_PKG_VERSION")))
             .build()
-            .new_agent()
-    });
-    let mut resp = agent.get(url).call().map_err(|e| match e {
-        ureq::Error::StatusCode(code) => t!("el servidor respondió con un error {}", code),
-        e => t!("sin conexión ({})", e),
-    })?;
-    std::fs::File::create(dest)
-        .and_then(|mut f| std::io::copy(&mut resp.body_mut().as_reader(), &mut f))
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+            .into();
+        let mut resp: ureq::http::Response<ureq::Body> =
+            agente.get(url).call().map_err(|e| match e {
+                ureq::Error::StatusCode(code) => t!("el servidor respondió con un error {}", code),
+                e => t!("sin conexión ({})", e),
+            })?;
+        let esperado = resp
+            .headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok());
+        let mut fichero = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+        let mut lector = resp.body_mut().as_reader();
+        let mut buf = [0u8; 64 * 1024];
+        let mut escritos = 0u64;
+        loop {
+            match lector.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    fichero.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+                    escritos += n as u64;
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        if let Some(l) = esperado {
+            if escritos != l {
+                return Err(t!("descarga incompleta: {}/{} bytes", escritos, l));
+            }
+        }
+        // Cerrar (y volcar) ANTES de renombrar: sin esto el rename puede
+        // fallar o dejar datos sin volcar.
+        fichero.sync_all().map_err(|e| e.to_string())?;
+        drop(fichero);
+        std::fs::rename(&part, dest).map_err(|e| e.to_string())
+    })();
+    if resultado.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    resultado
 }
