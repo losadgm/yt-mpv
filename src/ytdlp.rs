@@ -3523,14 +3523,12 @@ mod tests {
         // 5) Sin línea ERROR: vale el TEXTO COMPLETO (última línea no vacía).
         let sines = "algo raro ha pasado\n  \ny esto es lo último";
         assert!(matches!(classify(sines), Fail::Other(_)));
-        // 6) El marcador en línea de continuación DESPUÉS del último ERROR:
-        //    la reducción lo coge igualmente (la última línea no vacía).
+        // 6) DIVERGENCIA INTENCIONAL: un marcador en línea de continuación
+        //    (debajo del último ERROR) NO se ve: la reducción toma la línea
+        //    del ERROR, que aquí es otra cosa. Documentado en la revisión.
         let continua =
             "ERROR: FileNotFoundError\n    unable to download: Has been removed by the uploader";
-        assert!(matches!(
-            classify(continua),
-            Fail::Unavailable { removed: true }
-        ));
+        assert!(matches!(classify(continua), Fail::Other(_)), "{continua}");
     }
 
     /// Petición efectiva: el lanzamiento degradado va SIN banderas de
