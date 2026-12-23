@@ -115,6 +115,13 @@ pub(crate) enum SaveErr {
 /// ilegible; el origen pasa a [`Origin::Current`] sólo si la escritura dura
 /// tuvo éxito. Con fallo, nada cambia y el intento se puede repetir.
 pub(crate) fn save(path: &Path, origin: &mut Origin, bytes: &[u8]) -> Result<(), SaveErr> {
+    // Invariante: no escribir algo que la próxima carga clasificaría corrupto.
+    if bytes.len() as u64 > CAP {
+        return Err(SaveErr::Io(std::io::Error::new(
+            ErrorKind::FileTooLarge,
+            "contenido por encima del tope",
+        )));
+    }
     match *origin {
         Origin::Locked => return Err(SaveErr::Locked),
         Origin::Legacy => preserve(path, "v1").map_err(SaveErr::Io)?,

@@ -365,4 +365,26 @@ mod tests {
         assert!(quedan.is_empty(), "{quedan:?}");
         limpia(&f);
     }
+
+    // 6) Tope de tamaño: un guardado cuyo resultado superaría el tope se
+    //    rechaza ANTES de tocar nada (ni sidecar, ni fichero, ni memoria).
+    #[test]
+    fn tope_de_tamano_rechaza_sin_efectos() {
+        let f = tmp("tope");
+        let mut j = Journal::default();
+        let enorme = HistoryItem {
+            id: "x".repeat(5_000_000), // serializado muy por encima de 4 MiB
+            ..it("x")
+        };
+        let antes = j.items.clone();
+        j.add(enorme, &f);
+        assert_eq!(j.items, antes); // memoria intacta
+        assert!(!f.exists()); // ni fichero
+        let quedan: Vec<_> = std::fs::read_dir(f.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .collect();
+        assert!(quedan.is_empty(), "{quedan:?}"); // ni sidecar
+        limpia(&f);
+    }
 }
