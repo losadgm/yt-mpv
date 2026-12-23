@@ -4,20 +4,17 @@
 
 use std::collections::HashSet;
 use std::ops::Range;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 
 use slint::{ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker, VecModel};
 
 use crate::config::Subscription;
 use crate::i18n::{self, n};
-use crate::util::{load_json, save_json};
 use crate::youtube::{self, Endpoint, Item, Kind, Page, SearchFilter, Target};
 use crate::{background, ellipsize, on_ui, strings_tabs, thumbs, Card, Icons, State};
 
@@ -25,7 +22,6 @@ use crate::{background, ellipsize, on_ui, strings_tabs, thumbs, Card, Icons, Sta
 const MAX_ENTRIES: usize = 40;
 /// Tiempo durante el que se reutilizan los vídeos de los canales seguidos.
 const SUBS_TTL: Duration = Duration::from_secs(10 * 60);
-const MAX_HISTORY: usize = 300;
 
 /// Secciones de la barra lateral, en el orden de `sidebar.slint`. Cada
 /// pestaña de Inicio es de una, y las de una misma sección salen como
@@ -437,23 +433,7 @@ pub struct ShortsQueue {
     loading: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone, Default, Debug)]
-#[serde(default)]
-pub struct HistoryItem {
-    pub id: String,
-    pub title: String,
-    pub channel: String,
-    pub channel_id: String,
-    pub duration: String,
-}
-
-fn history_path() -> PathBuf {
-    crate::util::app_data_dir().join("history.json")
-}
-
-pub fn load_history() -> Vec<HistoryItem> {
-    load_json(&history_path())
-}
+pub use crate::history::HistoryItem;
 
 fn card(it: &Item) -> Card {
     Card {
@@ -864,7 +844,10 @@ impl State {
                 ),
                 HomeSource::Subscriptions => self.load_subscriptions(gen),
                 HomeSource::History => {
-                    let items = self.history.borrow().iter().map(history_item).collect();
+                    let items = crate::history::snapshot()
+                        .iter()
+                        .map(history_item)
+                        .collect();
                     self.apply_page(
                         gen,
                         Ok(Page {
@@ -1764,48 +1747,17 @@ impl State {
 
     // --- Historial de reproducción --------------------------------------------
 
-    fn save_history(&self) {
-        save_json(&history_path(), &*self.history.borrow());
-    }
-
-    fn add_history(&self, mut item: HistoryItem) {
-        if item.id.is_empty() || item.title.is_empty() {
-            return;
-        }
-        {
-            let mut h = self.history.borrow_mut();
-            if let Some(pos) = h.iter().position(|x| x.id == item.id) {
-                let old = h.remove(pos);
-                if item.duration.is_empty() {
-                    item.duration = old.duration;
-                }
-            }
-            h.insert(0, item);
-            h.truncate(MAX_HISTORY);
-        }
-        self.save_history();
+    fn add_history(&self, item: HistoryItem) {
+        crate::history::add(item);
     }
 
     /// Completa la duración en el historial cuando llega la de yt-dlp.
     pub fn set_history_duration(&self, id: &str, duration: &str) {
-        let changed = {
-            let mut h = self.history.borrow_mut();
-            match h.iter_mut().find(|x| x.id == id && x.duration.is_empty()) {
-                Some(x) => {
-                    x.duration = duration.to_string();
-                    true
-                }
-                None => false,
-            }
-        };
-        if changed {
-            self.save_history();
-        }
+        crate::history::set_duration(id, duration);
     }
 
     pub fn clear_history(self: &Rc<Self>) {
-        self.history.borrow_mut().clear();
-        self.save_history();
+        crate::history::clear();
         crate::progress::clear();
         self.show_entry();
         self.toast(t!("Historial borrado"));
@@ -1815,7 +1767,7 @@ impl State {
     /// Tarjetas de lo descargado. Canal y duración, del historial si el vídeo
     /// se abrió alguna vez.
     fn downloaded_items(&self) -> Vec<Item> {
-        let history = self.history.borrow();
+        let history = crate::history::snapshot();
         crate::library::all(&self.config.borrow().library_dirs())
             .into_iter()
             .map(|f| {

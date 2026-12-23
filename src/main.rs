@@ -7,6 +7,7 @@ mod account;
 mod config;
 mod fail;
 mod gtk_theme;
+mod history;
 mod ids;
 mod library;
 mod mpv;
@@ -298,7 +299,6 @@ struct State {
     sub_files: RefCell<HashMap<String, PathBuf>>,
     nav: RefCell<nav::Nav>,
     related: RefCell<nav::Related>,
-    history: RefCell<Vec<nav::HistoryItem>>,
     subs_cache: RefCell<Option<(Instant, Vec<youtube::Item>)>>,
     format_list: RefCell<Vec<ytdlp::Format>>,
     audio_choices: RefCell<Vec<AudioFormat>>,
@@ -3526,7 +3526,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         sub_files: RefCell::new(HashMap::new()),
         nav: RefCell::new(nav::Nav::default()),
         related: RefCell::new(nav::Related::default()),
-        history: RefCell::new(nav::load_history()),
         subs_cache: RefCell::new(None),
         format_list: RefCell::new(Vec::new()),
         audio_choices: RefCell::new(Vec::new()),

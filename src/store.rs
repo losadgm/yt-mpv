@@ -58,6 +58,7 @@ const CAP: u64 = 4 * 1024 * 1024;
 
 /// Clasifica el fichero y decodifica según `s`. Nunca escribe: el `Err` de
 /// lectura (permisos/medio) significa bloqueado para toda la sesión.
+#[cfg(test)]
 /// Igual que [`load`] pero sobre bytes ya leídos (el nodo de prueba lo usa
 /// para pasar ficheros sintéticos sin tocar disco).
 pub(crate) fn load_bytes<T: Default>(bytes: &[u8], s: &Schema<T>) -> (T, Origin) {
