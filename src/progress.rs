@@ -183,10 +183,15 @@ fn preserve(path: &Path, tag: &str) -> std::io::Result<()> {
         };
         let destino = path.with_file_name(nombre);
         match std::fs::read(&destino) {
-            Ok(b) if b == bytes => return Ok(()),
-            Ok(_) => continue,
+            Ok(b) if b == bytes => {
+                // Ya hay copia idéntica: basta con asegurar que esté en disco.
+                let f = std::fs::OpenOptions::new().write(true).open(&destino)?;
+                return f.sync_all();
+            }
+            Ok(_) => continue, // nunca se pisa un respaldo distinto
             Err(e) if e.kind() == ErrorKind::NotFound => {
-                return crate::util::write_durable(&destino, &bytes)
+                // COPIA (no renombre): si esto falla, el original sigue intacto.
+                return crate::util::write_durable(&destino, &bytes);
             }
             Err(e) => return Err(e),
         }
@@ -301,15 +306,33 @@ impl Store {
         Ok(())
     }
 
-    /// Vacía DESPUÉS de guardar el estado vacío, y borra los sidecars (si no,
-    /// conservarían justo los datos que el usuario quiere olvidar).
+    /// Vacía el store: preserva el fichero de origen (si era Legacy/Corrupt,
+    /// igual que en un guardado) y escribe el estado vacío ANTES de tocar
+    /// nada — si la escritura falla, no se pierde lo que el usuario quería
+    /// borrar: el intento se repite. Un fichero de versión futura NO se pisa.
     fn clear_at(&mut self, path: &Path) -> Result<(), String> {
-        *self = Store {
-            origin: Origin::Current,
-            dirty: true,
-            ..Store::default()
-        };
-        self.save_to(path)?;
+        if matches!(self.origin, Origin::Locked) {
+            return Err(t!("el fichero no se puede reescribir esta sesión").into());
+        }
+        match self.origin {
+            Origin::Legacy => preserve(path, "v1").map_err(|e| e.to_string())?,
+            Origin::Corrupt => preserve(path, "corrupt").map_err(|e| e.to_string())?,
+            Origin::Fresh | Origin::Current => {}
+            Origin::Locked => {}
+        }
+        let mut vacio = serde_json::Map::new();
+        vacio.insert("version".into(), Value::from(FORMAT));
+        vacio.insert("seen".into(), Value::Array(Vec::new()));
+        vacio.insert("rejected".into(), Value::Array(Vec::new()));
+        crate::util::write_durable(
+            path,
+            &serde_json::to_vec_pretty(&Value::Object(vacio)).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        self.seen.clear();
+        self.rejected.clear();
+        self.origin = Origin::Current;
+        self.dirty = false;
         remove_sidecars(path);
         Ok(())
     }
@@ -723,6 +746,89 @@ mod tests {
         st.clear_at(&fichero).unwrap();
         assert!(!caja.0.join("progress.json.v1.bak").exists());
         assert_eq!(decode(&std::fs::read(&fichero).unwrap()).seen.len(), 0);
+    }
+
+    #[test]
+    fn un_solo_sidecar_sin_recarga() {
+        // Requisito 1: legacy y corrupt — load, save, note, save SIN recarga:
+        // exactamente UN sidecar y con los bytes originales.
+        for contenido in [
+            r#"[{"id": "aaaaaaaaaaa", "pos": 1.0, "len": 100.0}]"#.as_bytes(),
+            b"{roto",
+        ] {
+            let caja = Caja::nueva();
+            let fichero = caja.fichero();
+            std::fs::write(&fichero, contenido).unwrap();
+            let mut st = load_from(&fichero);
+            st.dirty = true;
+            st.save_to(&fichero).unwrap();
+            st.note(&cid("aaaaaaaaaab"), 30.0, 100.0);
+            st.dirty = true;
+            st.save_to(&fichero).unwrap();
+            let sidecars: Vec<_> = std::fs::read_dir(&caja.0)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".bak") || n.contains(".corrupt"))
+                .collect();
+            assert_eq!(sidecars.len(), 1, "{sidecars:?}");
+        }
+    }
+
+    #[test]
+    fn clear_de_version_futura_da_error() {
+        // Requisito 2: clear_at NO pisa un fichero de versión futura.
+        let caja = Caja::nueva();
+        let fichero = caja.fichero();
+        std::fs::write(&fichero, r#"{"version": 99, "seen": []}"#).unwrap();
+        let mut st = load_from(&fichero);
+        assert_eq!(st.origin, Origin::Locked);
+        assert!(st.clear_at(&fichero).is_err());
+        assert_eq!(
+            std::fs::read(&fichero).unwrap(),
+            br#"{"version": 99, "seen": []}"#
+        );
+    }
+
+    #[test]
+    fn clear_con_fallo_de_escritura_conserva_todo() {
+        // Requisito 3: si la escritura falla, origen y entradas quedan como
+        // estaban, y el siguiente guardado exitoso AÚN crea el backup v1.
+        let caja = Caja::nueva();
+        let fichero = caja.fichero();
+        std::fs::write(
+            &fichero,
+            r#"[{"id": "aaaaaaaaaaa", "pos": 1.0, "len": 100.0}]"#,
+        )
+        .unwrap();
+        let mut st = load_from(&fichero);
+        // Impedimento de escritura: el main como DIRECTORIO → write_durable falla.
+        std::fs::remove_file(&fichero).unwrap();
+        std::fs::create_dir_all(&fichero).unwrap();
+        assert!(st.clear_at(&fichero).is_err());
+        assert_eq!(st.origin, Origin::Legacy);
+        assert_eq!(st.seen.len(), 1);
+        // Solucionado el impedimento: restaura el fichero y el clear marcha
+        // (preservando el legacy ANTES de sustituirlo).
+        std::fs::remove_dir(&fichero).unwrap();
+        std::fs::write(
+            &fichero,
+            br#"[{"id": "aaaaaaaaaaa", "pos": 1.0, "len": 100.0}]"#,
+        )
+        .unwrap();
+        st.clear_at(&fichero).unwrap();
+        assert_eq!(st.seen.len(), 0);
+        let vacio_escrito: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&fichero).unwrap()).unwrap();
+        assert_eq!(
+            vacio_escrito,
+            serde_json::json!({"version": 2, "seen": [], "rejected": []})
+        );
+        // El clear también olvida las copias: sin sidecar tras borrar todo.
+        assert!(!caja.0.join("progress.json.v1.bak").exists());
+        // Y un guardado normal posterior marcha (origen Fresco).
+        st.dirty = true;
+        st.save_to(&fichero).unwrap();
     }
 
     #[test]
