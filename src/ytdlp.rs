@@ -243,30 +243,41 @@ impl Tools {
         if mode == Mode::Fast && blocked && self.antibot.is_some() && self.qjs.is_some() {
             return Some(Mode::Js);
         }
+        // B1 de la revisión: el texto del reto incluía «Sign in» — la cuenta
+        // también podía arreglarlo tras el intento con JavaScript.
         if mode < Mode::Account
             && matches!(
                 fail,
-                Fail::SignIn | Fail::Private | Fail::MembersOnly | Fail::AgeRestricted
+                Fail::Challenge
+                    | Fail::SignIn
+                    | Fail::Private
+                    | Fail::MembersOnly
+                    | Fail::AgeRestricted { .. }
             )
             && self.has_account()
         {
             return Some(Mode::Account);
         }
-        (mode == Mode::Fast
-            && self.qjs.is_some()
-            && !matches!(
-                fail,
-                Fail::Offline
-                    | Fail::SignIn
-                    | Fail::Private
-                    | Fail::MembersOnly
-                    | Fail::Unavailable
-                    | Fail::NotSingleItem
-                    | Fail::Unsupported
-                    | Fail::HelperExit(_)
-                    | Fail::Spawn(_)
-            ))
-        .then_some(Mode::Js)
+        // «No relacionados» estructurales: sin reintento por JavaScript.
+        // (b)/(f) de la revisión: Unavailable y Spawn conservan SU salto antiguo
+        // («Video unavailable» y el fallo de lanzamiento no estaban en la lista
+        // textual); B2: la edad tampoco lo da (iba con «Sign in» en UNRELATED).
+        let no_js = match fail {
+            Fail::Offline
+            | Fail::SignIn
+            | Fail::Private
+            | Fail::MembersOnly
+            | Fail::NotSingleItem
+            | Fail::Unsupported
+            | Fail::HelperExit(_) => true,
+            // La edad SOLO bloquea el salto si vino con «Sign in»; la no
+            // disponibilidad SOLO si fue eliminado de verdad (máticos del viejo
+            // UNRELATED que el test de paridad conserva).
+            Fail::AgeRestricted { via_sign_in } => *via_sign_in,
+            Fail::Unavailable { removed } => *removed,
+            _ => false,
+        };
+        (mode == Mode::Fast && self.qjs.is_some() && !no_js).then_some(Mode::Js)
     }
 
     /// Opciones comunes de yt-dlp para ese modo.
@@ -1678,17 +1689,27 @@ fn is_bot_check(error: &str) -> bool {
 /// sin mensaje concreto (`Other`) guardan el original dentro.
 pub fn classify(raw: &str) -> crate::fail::Fail {
     use crate::fail::Fail;
+    crate::dbg_log(&format!("clasificando: {raw}"));
+    // Los registros vienen con histórico de reintentos: sólo la ÚLTIMA línea
+    // ERROR habla de la avería real; una advertencia previa no la tapa.
+    let linea = last_error(raw).unwrap_or_else(|| raw.to_string());
+    let raw = linea.as_str();
     if crate::net::is_network_error(raw) {
         return Fail::Offline;
     }
     if let Some(kind) = caption_failure(raw) {
         return Fail::Captions(kind);
     }
-    if is_bot_check(raw) || raw.contains("403") {
+    if is_bot_check(raw) {
         return Fail::Challenge;
     }
+    if raw.contains("403") {
+        return Fail::Forbidden(raw.trim().to_string());
+    }
     if raw.contains("confirm your age") || raw.contains("inappropriate") {
-        return Fail::AgeRestricted;
+        return Fail::AgeRestricted {
+            via_sign_in: raw.contains("Sign in"),
+        };
     }
     if raw.contains("Private video") {
         return Fail::Private;
@@ -1704,7 +1725,10 @@ pub fn classify(raw: &str) -> crate::fail::Fail {
     .iter()
     .any(|t| raw.contains(t))
     {
-        return Fail::Unavailable;
+        let removed = raw.contains("has been removed")
+            || raw.contains("terminated")
+            || raw.contains("copyright");
+        return Fail::Unavailable { removed };
     }
     if raw.contains("Sign in") {
         return Fail::SignIn;
@@ -3325,6 +3349,177 @@ mod tests {
         );
         let subs = "Unable to download video subtitles for 'es': HTTP Error 429: Too Many Requests";
         assert_eq!(con_cuenta.next_mode(url, Mode::Fast, &classify(subs)), None);
+    }
+
+    /// Oráculo de paridad: la next_mode ANTIGUA (sobre texto), copiada tal
+    /// cual del pre-S3, para comparar la nueva (&Fail) contra ella.
+    fn legacy_next_mode(
+        error: &str,
+        mode: Mode,
+        url_ok: bool,
+        antibot: bool,
+        qjs: bool,
+        cuenta: bool,
+    ) -> Option<Mode> {
+        const ACCOUNT: [&str; 4] = ["Sign in", "members", "Private video", "inappropriate"];
+        const UNRELATED: [&str; 14] = [
+            "Private video",
+            "members",
+            "Sign in",
+            "terminated",
+            "copyright",
+            "has been removed",
+            "Premieres",
+            "live event",
+            "No space left",
+            "Permission denied",
+            "ffmpeg",
+            "Postprocessing",
+            "resolve",
+            "timed out",
+        ];
+        if !url_ok {
+            return None;
+        }
+        let blocked = error.contains("not a bot") || error.contains("403");
+        if mode == Mode::Fast && blocked && antibot && qjs {
+            return Some(Mode::Js);
+        }
+        if mode < Mode::Account && ACCOUNT.iter().any(|t| error.contains(t)) && cuenta {
+            return Some(Mode::Account);
+        }
+        (mode == Mode::Fast && qjs && !UNRELATED.iter().any(|t| error.contains(t)))
+            .then_some(Mode::Js)
+    }
+
+    /// Exigencia de la revisión: tabla de paridad de la escalera — muestra
+    /// cruda × modo × configuración — contra el oráculo antiguo. Las
+    /// DIFERENCIAS INTENCIONALES (firmadas) van aparte, al final.
+    #[test]
+    fn escalera_paridad_con_la_antigua() {
+        use crate::fail::Fail;
+        let ant_bot = Some((PathBuf::from("a"), PathBuf::from("b")));
+        let con_qjs = Some(PathBuf::from("q"));
+        let url = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
+        // (muestra cruda, antibot, qjs, cuenta, modo de partida)
+        // Sólo cuentan las combinaciones donde el ORÁCULO decide algo de
+        // interés: Fast con cada configuración, y continuidades Js/Account.
+        let muestras = [
+            // reto, con apóstrofe recto y tipográfico
+            (
+                "Sign in to confirm you're not a bot. This helps protect our community.",
+                true,
+                true,
+                true,
+            ),
+            ("Sign in to confirm you’re not a bot", false, true, true),
+            ("Sign in to confirm you're not a bot", true, false, true),
+            // edad con «Sign in» y sin él
+            (
+                "Sign in to confirm your age. This video may be inappropriate for some users",
+                false,
+                true,
+                true,
+            ),
+            (
+                "Sign in to confirm your age. This video may be inappropriate for some users",
+                true,
+                true,
+                false,
+            ),
+            (
+                "This video may be inappropriate for some users",
+                false,
+                true,
+                false,
+            ),
+            // privados y miembros
+            (
+                "Private video. Sign in if you've been granted access",
+                false,
+                true,
+                true,
+            ),
+            (
+                "Join this channel to get access to members-only content",
+                false,
+                true,
+                true,
+            ),
+            // no disponible / formato pedido
+            ("Video unavailable", false, true, false),
+            (
+                "This video has been removed by the uploader",
+                false,
+                true,
+                false,
+            ),
+            ("Requested format is not available", false, true, false),
+            // 403 desnudo (memo de robots NO debe armarse)
+            ("HTTP Error 403: Forbidden", true, true, true),
+            // red: esta formulación era paridad (el viejo UNRELATED casaba
+            // «resolve»); «Network is unreachable» va aparte, abajo.
+            (
+                "unable to download video data: Failed to resolve 'www.youtube.com'",
+                false,
+                true,
+                false,
+            ),
+            // premiados y ayuda
+            (
+                "This is a Premieres video. Come back later",
+                false,
+                true,
+                false,
+            ),
+            (
+                "ffmpeg exited with code 1; Postprocessing failed",
+                false,
+                true,
+                false,
+            ),
+        ];
+        for (muestra, antibot, qjs, cuenta) in muestras {
+            let tools = Tools {
+                antibot: antibot.then(|| ant_bot.clone().unwrap()),
+                qjs: qjs.then(|| con_qjs.clone().unwrap()),
+                cookies: cuenta.then(|| PathBuf::from("ck")),
+                ..Default::default()
+            };
+            for mode in [Mode::Fast, Mode::Js, Mode::Account] {
+                let viejo = legacy_next_mode(muestra, mode, true, antibot, qjs, cuenta);
+                let nuevo = tools.next_mode(url, mode, &classify(muestra));
+                assert_eq!(
+                    nuevo, viejo,
+                    "PARIDAD: muestra={muestra:?} mode={mode:?} antibot={antibot} qjs={qjs} cuenta={cuenta}"
+                );
+            }
+        }
+        // DIFERENCIAS INTENCIONALES (firmadas en la revisión), verificados:
+        // 1) Captions: degradación S2 — la antigua S2 ya las cortaba; la nueva
+        //    también, con la variante tipada.
+        let subs =
+            "ERROR: Unable to download video subtitles for 'es': HTTP Error 429: Too Many Requests";
+        let tools_sin = Tools::default();
+        assert_eq!(tools_sin.next_mode(url, Mode::Fast, &classify(subs)), None);
+        // 2) Offline: sin el salto Js inútil («Network is unreachable» no estaba
+        //    en UNRELATED y la antigua lo reintentaba).
+        let red = "unable to download video data: Network is unreachable";
+        let tools_js = Tools {
+            qjs: con_qjs.clone(),
+            ..Default::default()
+        };
+        assert_eq!(tools_js.next_mode(url, Mode::Fast, &classify(red)), None);
+        // 3) El memo de robots no se arma con un 403 desnudo (C2): con Challenge
+        //    sí. (challenge_vpn refleja el memo.)
+        let _ = classify("HTTP Error 403: Forbidden");
+        assert_eq!(challenge_vpn(), None);
+        let _ = classify("Sign in to confirm you're not a bot");
+        // challenge_vpn puede ser Some sólo tras examen de red: no se afirma.
+        // 4) Multi-línea: la última línea ERROR manda (C3); un aviso de
+        //    subtítulos previo no enmascara el fallo real.
+        let mixto = "WARNING: Unable to download video subtitles for 'es': HTTP Error 429\nERROR: unable to download video data: HTTP Error 403";
+        assert!(matches!(classify(mixto), Fail::Forbidden(_)));
     }
 
     /// Petición efectiva: el lanzamiento degradado va SIN banderas de

@@ -13,18 +13,22 @@ use crate::ytdlp::CaptionFailure;
 pub enum Fail {
     /// Sin conexión (red caída, DNS…).
     Offline,
-    /// YouTube pide la comprobación «no eres un robot», o 403 del medio.
+    /// YouTube pide la comprobación «no eres un robot».
     Challenge,
-    /// Restricción de edad.
-    AgeRestricted,
+    /// Acceso prohibido por el servidor (HTTP 403 del medio, no del explorador).
+    Forbidden(String),
+    /// Restricción de edad. `via_sign_in`: el texto iba con «Sign in» (el
+    /// viejo UNRELATED bloqueaba entonces el salto a JavaScript).
+    AgeRestricted { via_sign_in: bool },
     /// Vídeo privado.
     Private,
     /// Exclusivo para miembros del canal.
     MembersOnly,
     /// Hay que iniciar sesión (marca genérica «Sign in»).
     SignIn,
-    /// Eliminado, no disponible, cuenta cerrada…
-    Unavailable,
+    /// Eliminado, no disponible, cuenta cerrada… `removed`: eliminado de
+    /// verdad («has been removed»: el viejo UNRELATED bloqueaba el salto).
+    Unavailable { removed: bool },
     /// Lista, canal u otro tipo no manejable como vídeo único.
     NotSingleItem,
     /// Sin formatos utilizables (puede que el modo de búsqueda no bastara).
@@ -56,11 +60,10 @@ impl Fail {
             self,
             Fail::Offline
                 | Fail::Challenge
-                | Fail::AgeRestricted
+                | Fail::AgeRestricted { .. }
                 | Fail::Private
                 | Fail::MembersOnly
-                | Fail::SignIn
-                | Fail::Unavailable
+                | Fail::Unavailable { .. }
         )
     }
 }
@@ -94,14 +97,16 @@ pub fn message(f: &Fail, cx: &MsgCx) -> String {
                 None => base.to_string(),
             }
         }
-        Fail::AgeRestricted => t!(
+        Fail::AgeRestricted { .. } => t!(
             "Vídeo con restricción de edad. Para verlo hace falta la sesión de un navegador (menú → «Iniciar sesión con Google…» → «Usar la sesión de un navegador de este equipo»)."
         )
         .into(),
         Fail::Private => t!("Es un vídeo privado.").into(),
         Fail::MembersOnly => t!("Vídeo exclusivo para los miembros del canal.").into(),
         Fail::SignIn => t!("Hay que iniciar sesión para ver este vídeo.").into(),
-        Fail::Unavailable => t!("Este vídeo no está disponible.").into(),
+        // Paridad con el trato antiguo del 403: se veía el texto crudo.
+        Fail::Forbidden(raw) => raw.clone(),
+        Fail::Unavailable { .. } => t!("Este vídeo no está disponible.").into(),
         Fail::NotSingleItem => t!(
             "Es una lista de reproducción o un canal: abre un vídeo concreto"
         )
@@ -176,7 +181,7 @@ mod tests {
             ),
             (
                 "ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users",
-                Fail::AgeRestricted,
+                Fail::AgeRestricted { via_sign_in: true },
                 MSG_EDAD,
                 MSG_EDAD,
             ),
@@ -194,21 +199,28 @@ mod tests {
             ),
             (
                 "ERROR: [youtube] abc: Video unavailable",
-                Fail::Unavailable,
+                Fail::Unavailable { removed: false },
+                MSG_NO_DISPONIBLE,
+                MSG_NO_DISPONIBLE,
+            ),
+            (
+                "ERROR: [youtube] abc: This video has been removed by the uploader",
+                Fail::Unavailable { removed: true },
                 MSG_NO_DISPONIBLE,
                 MSG_NO_DISPONIBLE,
             ),
             (
                 "ERROR: [youtube] abc: Sign in to continue",
                 Fail::SignIn,
+                // El antiguo no tenía rama para «Sign in» genérico: veía el crudo.
                 "Hay que iniciar sesión para ver este vídeo.",
                 "Hay que iniciar sesión para ver este vídeo.",
             ),
             (
                 "HTTP Error 403: Forbidden",
-                Fail::Challenge,
-                MSG_BOT_FUERA,
-                MSG_BOT_DENTRO,
+                Fail::Forbidden("HTTP Error 403: Forbidden".into()),
+                "HTTP Error 403: Forbidden",
+                "HTTP Error 403: Forbidden",
             ),
             (
                 "ERROR: Unable to download video subtitles for 'es': HTTP Error 429: Too Many Requests",
@@ -248,11 +260,13 @@ mod tests {
         for (final_si, fail) in [
             (true, Fail::Offline),
             (true, Fail::Challenge),
-            (true, Fail::AgeRestricted),
+            (true, Fail::AgeRestricted { via_sign_in: true }),
             (true, Fail::Private),
             (true, Fail::MembersOnly),
-            (true, Fail::SignIn),
-            (true, Fail::Unavailable),
+            (false, Fail::SignIn),
+            (true, Fail::Unavailable { removed: true }),
+            (true, Fail::Unavailable { removed: false }),
+            (false, Fail::Forbidden("x".into())),
             (false, Fail::NotSingleItem),
             (false, Fail::NoFormats),
             (false, Fail::Unsupported),
