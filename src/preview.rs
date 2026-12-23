@@ -38,7 +38,11 @@ pub fn start(video_id: &str, animated: &str, show: impl Fn(u64, Pixels) + Send +
         let started = Instant::now();
         let alive = || running(id) && started.elapsed() < MAX;
         // Si la tarjeta no la traía, se busca.
-        let animated = if animated.is_empty() { crate::youtube::animated_preview(&video_id).unwrap_or_default() } else { animated };
+        let animated = if animated.is_empty() {
+            crate::youtube::animated_preview(&video_id).unwrap_or_default()
+        } else {
+            animated
+        };
         if !animated.is_empty() && alive() {
             if let Ok(data) = crate::youtube::fetch_bytes(&animated) {
                 if play_webp(&data, &alive, |px| show(id, px)) {
@@ -50,13 +54,20 @@ pub fn start(video_id: &str, animated: &str, show: impl Fn(u64, Pixels) + Send +
         let frames: Vec<Pixels> = ["hq1", "hq2", "hq3"]
             .iter()
             .take_while(|_| alive())
-            .filter_map(|n| crate::youtube::fetch_bytes(&format!("https://i.ytimg.com/vi/{video_id}/{n}.jpg")).ok())
+            .filter_map(|n| {
+                crate::youtube::fetch_bytes(&format!("https://i.ytimg.com/vi/{video_id}/{n}.jpg"))
+                    .ok()
+            })
             .filter_map(|b| image::load_from_memory(&b).ok())
             .map(|img| {
                 let (w, h) = (img.width(), img.height());
                 let ch = (w * 9 / 16).min(h);
                 let rgb = img.crop_imm(0, (h - ch) / 2, w, ch).to_rgb8();
-                Pixels::Rgb(SharedPixelBuffer::clone_from_slice(rgb.as_raw(), rgb.width(), rgb.height()))
+                Pixels::Rgb(SharedPixelBuffer::clone_from_slice(
+                    rgb.as_raw(),
+                    rgb.width(),
+                    rgb.height(),
+                ))
             })
             .collect();
         if frames.len() < 2 {
@@ -76,16 +87,23 @@ pub fn start(video_id: &str, animated: &str, show: impl Fn(u64, Pixels) + Send +
 fn play_webp(data: &[u8], alive: &dyn Fn() -> bool, show: impl Fn(Pixels)) -> bool {
     let mut played = false;
     while alive() {
-        let Ok(decoder) = image::codecs::webp::WebPDecoder::new(Cursor::new(data)) else { return played };
+        let Ok(decoder) = image::codecs::webp::WebPDecoder::new(Cursor::new(data)) else {
+            return played;
+        };
         for frame in decoder.into_frames() {
             let Ok(frame) = frame else { break };
             if !alive() {
                 return true;
             }
             let (num, den) = frame.delay().numer_denom_ms();
-            let delay = Duration::from_millis(u64::from(num / den.max(1))).max(Duration::from_millis(40));
+            let delay =
+                Duration::from_millis(u64::from(num / den.max(1))).max(Duration::from_millis(40));
             let buf = frame.into_buffer();
-            show(Pixels::Rgba(SharedPixelBuffer::clone_from_slice(buf.as_raw(), buf.width(), buf.height())));
+            show(Pixels::Rgba(SharedPixelBuffer::clone_from_slice(
+                buf.as_raw(),
+                buf.width(),
+                buf.height(),
+            )));
             played = true;
             std::thread::sleep(delay);
         }

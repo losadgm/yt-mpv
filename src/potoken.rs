@@ -10,9 +10,16 @@
 
 use std::path::{Path, PathBuf};
 
-const RELEASE: &str = "https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/download/v0.8.1";
-const BIN: (&str, &str) = ("bgutil-pot-linux-x86_64", "e7c264a574fa2705b6e5dc62283a8a4e80130f27b9d7e9df44e6b09aa6151a87");
-const PLUGIN: (&str, &str) = ("bgutil-ytdlp-pot-provider-rs.zip", "99fd83b98fa93b193d6a3b69dc74410d76e7a2b889868c54d16121cac9060344");
+const RELEASE: &str =
+    "https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/download/v0.8.1";
+const BIN: (&str, &str) = (
+    "bgutil-pot-linux-x86_64",
+    "e7c264a574fa2705b6e5dc62283a8a4e80130f27b9d7e9df44e6b09aa6151a87",
+);
+const PLUGIN: (&str, &str) = (
+    "bgutil-ytdlp-pot-provider-rs.zip",
+    "99fd83b98fa93b193d6a3b69dc74410d76e7a2b889868c54d16121cac9060344",
+);
 
 fn dir() -> PathBuf {
     crate::util::app_data_dir().join("antibot")
@@ -41,7 +48,8 @@ pub fn install() -> Result<(), String> {
     let bin = dir.join("bgutil-pot");
     fetch(BIN, &bin)?;
     use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+        .map_err(|e| e.to_string())?;
     fetch(PLUGIN, &dir.join("plugins").join("bgutil-pot.zip"))
 }
 
@@ -55,13 +63,20 @@ fn fetch((name, sum): (&str, &str), dest: &Path) -> Result<(), String> {
     crate::youtube::download_to(&format!("{RELEASE}/{name}"), &part)?;
     if sha256(&part).as_deref() != Some(sum) {
         let _ = std::fs::remove_file(&part);
-        return Err(t!("el archivo descargado no es el esperado (la suma SHA-256 no coincide)").into());
+        return Err(
+            t!("el archivo descargado no es el esperado (la suma SHA-256 no coincide)").into(),
+        );
     }
     std::fs::rename(&part, dest).map_err(|e| e.to_string())
 }
 
 fn sha256(path: &Path) -> Option<String> {
-    let out = std::process::Command::new("sha256sum").arg(path).output().ok()?;
+    let out = std::process::Command::new("sha256sum")
+        .arg(path)
+        .output()
+        .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
-    out.status.success().then(|| text.split_whitespace().next().unwrap_or("").to_string())
+    out.status
+        .success()
+        .then(|| text.split_whitespace().next().unwrap_or("").to_string())
 }

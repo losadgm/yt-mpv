@@ -8,8 +8,8 @@
 
 use std::collections::HashMap;
 use std::fmt::Display;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 
 /// Idiomas de la interfaz: código y nombre en ese idioma. El primero es el
 /// del código fuente.
@@ -54,7 +54,10 @@ pub fn tr(text: &str) -> &str {
     if i == 0 {
         return text;
     }
-    LOADED[i].get_or_init(|| parse(CATALOGS[i])).get(text).map_or(text, String::as_str)
+    LOADED[i]
+        .get_or_init(|| parse(CATALOGS[i]))
+        .get(text)
+        .map_or(text, String::as_str)
 }
 
 pub fn fill(pattern: &str, args: &[&dyn Display]) -> String {
@@ -123,7 +126,10 @@ fn parse(po: &str) -> HashMap<String, String> {
 }
 
 fn unquote(s: &str) -> String {
-    let s = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(s);
+    let s = s
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(s);
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
     while let Some(c) = chars.next() {
@@ -151,7 +157,10 @@ mod tests {
         assert_eq!(fill("{1} of {0} {{x}}", &[&"a", &"b"]), "b of a {x}");
         let po = "msgid \"\"\nmsgstr \"Content-Type: text/plain\\n\"\n\nmsgid \"Hola \\\"tú\\\"\"\nmsgstr \"\"\n\"Hi \\\"you\\\"\"\n\nmsgid \"Nada\"\nmsgstr \"\"\n";
         let map = parse(po);
-        assert_eq!(map.get("Hola \"tú\"").map(String::as_str), Some("Hi \"you\""));
+        assert_eq!(
+            map.get("Hola \"tú\"").map(String::as_str),
+            Some("Hi \"you\"")
+        );
         assert_eq!(map.len(), 1);
     }
 }

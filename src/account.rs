@@ -30,14 +30,17 @@ pub enum Auth {
 impl Auth {
     /// La guardada (primero la del código).
     pub fn load() -> Option<Auth> {
-        Token::load().map(Auth::Code).or_else(|| Session::load().map(Auth::Cookies))
+        Token::load()
+            .map(Auth::Code)
+            .or_else(|| Session::load().map(Auth::Cookies))
     }
 }
 
 // --- Inicio con código --------------------------------------------------------
 
 /// Cliente de la app de YouTube de las teles (públicos: van en la propia app).
-const TV_CLIENT_ID: &str = "861556708454-d6dlm3lh05idd8npek18k6be8ba3oc68.apps.googleusercontent.com";
+const TV_CLIENT_ID: &str =
+    "861556708454-d6dlm3lh05idd8npek18k6be8ba3oc68.apps.googleusercontent.com";
 const TV_CLIENT_SECRET: &str = "SboVhoG9s0rNafixCSGGKXAT";
 const TV_SCOPE: &str = "http://gdata.youtube.com https://www.googleapis.com/auth/youtube";
 const OAUTH: &str = "https://www.youtube.com/o/oauth2";
@@ -63,7 +66,8 @@ pub fn request_code() -> Result<DeviceCode, String> {
         (Some(user_code), Some(device_code)) => Ok(DeviceCode {
             user_code,
             device_code,
-            url: field("verification_url").unwrap_or_else(|| "https://www.google.com/device".into()),
+            url: field("verification_url")
+                .unwrap_or_else(|| "https://www.google.com/device".into()),
             interval: v["interval"].as_u64().unwrap_or(5).clamp(2, 30),
             expires_in: v["expires_in"].as_u64().unwrap_or(1800),
         }),
@@ -105,7 +109,10 @@ pub fn poll(code: &DeviceCode) -> Poll {
 }
 
 fn oauth_error(v: &Value, fallback: &str) -> String {
-    let detail = [&v["error_description"], &v["error"]].iter().find_map(|x| x.as_str()).unwrap_or(fallback);
+    let detail = [&v["error_description"], &v["error"]]
+        .iter()
+        .find_map(|x| x.as_str())
+        .unwrap_or(fallback);
     t!("No se pudo iniciar sesión: {}", detail)
 }
 
@@ -154,10 +161,14 @@ impl Token {
                 "grant_type": "refresh_token",
             });
             let v = crate::youtube::post_json(&format!("{OAUTH}/token"), &body)?;
-            if matches!(v["error"].as_str(), Some("invalid_grant" | "unauthorized_client")) {
+            if matches!(
+                v["error"].as_str(),
+                Some("invalid_grant" | "unauthorized_client")
+            ) {
                 return Ok(None);
             }
-            *self = Token::from_response(&v, Some(&self.refresh)).ok_or_else(|| oauth_error(&v, t!("no se pudo renovar")))?;
+            *self = Token::from_response(&v, Some(&self.refresh))
+                .ok_or_else(|| oauth_error(&v, t!("no se pudo renovar")))?;
         }
         Ok(Some(format!("Bearer {}", self.access)))
     }
@@ -176,7 +187,10 @@ fn token_path() -> PathBuf {
 fn write_private(dest: &Path, data: &[u8]) -> Result<(), String> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     if let Some(dir) = dest.parent() {
-        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
+        let _ = std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir);
     }
     let part = dest.with_extension("tmp");
     std::fs::OpenOptions::new()
@@ -195,10 +209,40 @@ fn write_private(dest: &Path, data: &[u8]) -> Result<(), String> {
 /// Navegadores que sabe leer yt-dlp y dónde guardan sus perfiles (normal,
 /// snap y flatpak).
 const BROWSERS: [(&str, &str, &[&str]); 7] = [
-    ("firefox", "Firefox", &[".mozilla/firefox", "snap/firefox/common/.mozilla/firefox", ".var/app/org.mozilla.firefox/.mozilla/firefox"]),
-    ("chrome", "Google Chrome", &[".config/google-chrome", ".var/app/com.google.Chrome/config/google-chrome"]),
-    ("chromium", "Chromium", &[".config/chromium", "snap/chromium/common/chromium", ".var/app/org.chromium.Chromium/config/chromium"]),
-    ("brave", "Brave", &[".config/BraveSoftware/Brave-Browser", ".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser"]),
+    (
+        "firefox",
+        "Firefox",
+        &[
+            ".mozilla/firefox",
+            "snap/firefox/common/.mozilla/firefox",
+            ".var/app/org.mozilla.firefox/.mozilla/firefox",
+        ],
+    ),
+    (
+        "chrome",
+        "Google Chrome",
+        &[
+            ".config/google-chrome",
+            ".var/app/com.google.Chrome/config/google-chrome",
+        ],
+    ),
+    (
+        "chromium",
+        "Chromium",
+        &[
+            ".config/chromium",
+            "snap/chromium/common/chromium",
+            ".var/app/org.chromium.Chromium/config/chromium",
+        ],
+    ),
+    (
+        "brave",
+        "Brave",
+        &[
+            ".config/BraveSoftware/Brave-Browser",
+            ".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser",
+        ],
+    ),
     ("edge", "Microsoft Edge", &[".config/microsoft-edge"]),
     ("vivaldi", "Vivaldi", &[".config/vivaldi"]),
     ("opera", "Opera", &[".config/opera"]),
@@ -217,7 +261,11 @@ impl Browser {
     /// El elegido la última vez (`id` y `dir` guardados en la configuración).
     pub fn saved(id: &str, dir: &Path) -> Browser {
         let label = BROWSERS.iter().find(|b| b.0 == id).map_or(id, |b| b.1);
-        Browser { id: id.into(), label: label.into(), dir: dir.into() }
+        Browser {
+            id: id.into(),
+            label: label.into(),
+            dir: dir.into(),
+        }
     }
 }
 
@@ -228,7 +276,11 @@ pub fn browsers() -> Vec<Browser> {
         .iter()
         .filter_map(|(id, label, dirs)| {
             let dir = dirs.iter().map(|d| home.join(d)).find(|d| d.is_dir())?;
-            Some(Browser { id: id.to_string(), label: label.to_string(), dir })
+            Some(Browser {
+                id: id.to_string(),
+                label: label.to_string(),
+                dir,
+            })
         })
         .collect()
 }
@@ -274,20 +326,33 @@ fn youtube_lines(text: &str) -> impl Iterator<Item = (&str, &str, &str)> {
         if f.len() < 7 || (line.starts_with('#') && !line.starts_with("#HttpOnly_")) {
             return None;
         }
-        (domain == "youtube.com" || domain.ends_with(".youtube.com")).then(|| (line, f[5], f[6].trim_end()))
+        (domain == "youtube.com" || domain.ends_with(".youtube.com"))
+            .then(|| (line, f[5], f[6].trim_end()))
     })
 }
 
 fn parse(text: &str) -> Option<Session> {
-    let cookies: Vec<(&str, &str)> = youtube_lines(text).map(|(_, n, v)| (n, v)).filter(|(_, v)| !v.is_empty()).collect();
-    let find = |name: &str| cookies.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string());
+    let cookies: Vec<(&str, &str)> = youtube_lines(text)
+        .map(|(_, n, v)| (n, v))
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
+    let find = |name: &str| {
+        cookies
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, v)| v.to_string())
+    };
     // Sin LOGIN_INFO no hay sesión (YouTube la borra al cerrarla, pero no
     // siempre la 3PAPISID). Si falta SAPISID, YouTube usa la 3PAPISID.
     find("LOGIN_INFO")?;
     let (p1, p3) = (find("__Secure-1PAPISID"), find("__Secure-3PAPISID"));
     let sids = [find("SAPISID").or_else(|| p3.clone()), p1, p3];
     sids.iter().any(Option::is_some).then_some(())?;
-    let cookie = cookies.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; ");
+    let cookie = cookies
+        .iter()
+        .map(|(n, v)| format!("{n}={v}"))
+        .collect::<Vec<_>>()
+        .join("; ");
     Some(Session { cookie, sids })
 }
 
@@ -302,7 +367,10 @@ pub fn import(ytdlp: &Path, browser: &Browser) -> Result<Session, String> {
     // y se borran en cuanto se han separado las de YouTube.
     let tmp = dir.join(format!(".import-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::DirBuilder::new().mode(0o700).create(&tmp).map_err(|e| e.to_string())?;
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&tmp)
+        .map_err(|e| e.to_string())?;
     let all = tmp.join("cookies.txt");
     let out = Command::new(ytdlp)
         .args(["--ignore-config", "--simulate", "--cookies-from-browser"])
@@ -315,20 +383,33 @@ pub fn import(ytdlp: &Path, browser: &Browser) -> Result<Session, String> {
         .output();
     let text = std::fs::read_to_string(&all).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&tmp);
-    let stderr = out.map(|o| String::from_utf8_lossy(&o.stderr).into_owned()).map_err(|e| t!("No se pudo ejecutar yt-dlp: {}", e))?;
+    let stderr = out
+        .map(|o| String::from_utf8_lossy(&o.stderr).into_owned())
+        .map_err(|e| t!("No se pudo ejecutar yt-dlp: {}", e))?;
 
-    let mut kept = String::from("# Netscape HTTP Cookie File\n# Sesión de YouTube copiada por YT-MPV.\n");
+    let mut kept =
+        String::from("# Netscape HTTP Cookie File\n# Sesión de YouTube copiada por YT-MPV.\n");
     for (line, _, _) in youtube_lines(&text) {
         kept.push_str(line);
         kept.push('\n');
     }
     let Some(session) = parse(&kept) else {
-        let keyring = ["keyring", "decrypt", "secretstorage"].iter().any(|k| stderr.to_lowercase().contains(k));
+        let keyring = ["keyring", "decrypt", "secretstorage"]
+            .iter()
+            .any(|k| stderr.to_lowercase().contains(k));
         return Err(if keyring && browser.id != "firefox" {
             t!("No se pudieron descifrar las cookies de {}. Instala «python3-secretstorage» y vuelve a intentarlo.", browser.label)
         } else if text.is_empty() {
-            let err = stderr.lines().rev().find(|l| l.starts_with("ERROR:") && !l.contains("ytsearch")).map(crate::ytdlp::clean_error);
-            t!("No se pudo leer el navegador {}{}", browser.label, err.map(|e| format!(": {e}")).unwrap_or_default())
+            let err = stderr
+                .lines()
+                .rev()
+                .find(|l| l.starts_with("ERROR:") && !l.contains("ytsearch"))
+                .map(crate::ytdlp::clean_error);
+            t!(
+                "No se pudo leer el navegador {}{}",
+                browser.label,
+                err.map(|e| format!(": {e}")).unwrap_or_default()
+            )
         } else {
             t!("No has iniciado sesión en YouTube en {}. Entra en youtube.com con tu cuenta y vuelve a intentarlo.", browser.label)
         });
@@ -363,7 +444,12 @@ fn sha1(data: &[u8]) -> [u8; 20] {
     for chunk in msg.chunks(64) {
         let mut w = [0u32; 80];
         for i in 0..16 {
-            w[i] = u32::from_be_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
+            w[i] = u32::from_be_bytes([
+                chunk[4 * i],
+                chunk[4 * i + 1],
+                chunk[4 * i + 2],
+                chunk[4 * i + 3],
+            ]);
         }
         for i in 16..80 {
             w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
@@ -376,7 +462,12 @@ fn sha1(data: &[u8]) -> [u8; 20] {
                 40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
                 _ => (b ^ c ^ d, 0xCA62C1D6),
             };
-            let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(*wi);
+            let t = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(*wi);
             (e, d, c, b, a) = (d, c, b.rotate_left(30), a, t);
         }
         for (x, y) in h.iter_mut().zip([a, b, c, d, e]) {
@@ -397,7 +488,10 @@ mod tests {
     #[test]
     fn sha1_vectors() {
         let hex = |d: [u8; 20]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        assert_eq!(hex(sha1(b"abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
+        assert_eq!(
+            hex(sha1(b"abc")),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
         assert_eq!(hex(sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
         let long = b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
         assert_eq!(hex(sha1(long)), "84983e441c3bd26ebaae4aa1f95129e5e54670f1");
@@ -413,7 +507,10 @@ mod tests {
         let s = parse(jar).unwrap();
         assert_eq!(s.cookie, "SAPISID=abc/def; LOGIN_INFO=li");
         let auth = s.authorization("https://www.youtube.com");
-        assert!(auth.starts_with("SAPISIDHASH ") && !auth.contains("1PHASH"), "{auth}");
+        assert!(
+            auth.starts_with("SAPISIDHASH ") && !auth.contains("1PHASH"),
+            "{auth}"
+        );
         assert!(parse(".google.com\tTRUE\t/\tTRUE\t0\tSAPISID\tx\n").is_none());
         // Sesión cerrada: queda la 3PAPISID pero no LOGIN_INFO.
         assert!(parse(".youtube.com\tTRUE\t/\tTRUE\t0\t__Secure-3PAPISID\tx\n").is_none());

@@ -17,8 +17,8 @@ use slint::{ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker, VecModel
 
 use crate::config::Subscription;
 use crate::i18n::{self, n};
-use crate::youtube::{self, Endpoint, Item, Kind, Page, SearchFilter, Target};
 use crate::util::{load_json, save_json};
+use crate::youtube::{self, Endpoint, Item, Kind, Page, SearchFilter, Target};
 use crate::{background, ellipsize, on_ui, strings_tabs, thumbs, Card, Icons, State};
 
 /// Páginas que se recuerdan para «Atrás».
@@ -39,7 +39,13 @@ enum Section {
     Downloads,
 }
 
-const SECTIONS: [Section; 5] = [Section::Home, Section::Shorts, Section::Subscriptions, Section::History, Section::Downloads];
+const SECTIONS: [Section; 5] = [
+    Section::Home,
+    Section::Shorts,
+    Section::Subscriptions,
+    Section::History,
+    Section::Downloads,
+];
 
 #[derive(Clone, Copy, PartialEq)]
 enum HomeSource {
@@ -73,9 +79,18 @@ const HOME_TABS: [(&str, HomeSource); 9] = [
     (n("Historial"), HomeSource::History),
     (n("Descargados"), HomeSource::Downloads),
     (n("Música"), HomeSource::Browse("UC-9-kyTW8ZkZNDHQJ6FgpwQ")),
-    (n("Noticias"), HomeSource::Browse("UCYfdidRxbB8Qhf0Nx7ioOYw")),
-    (n("Deportes"), HomeSource::Browse("UCEgdi0XIXXZ-qJOFPf4JSKw")),
-    (n("En directo"), HomeSource::Browse("UC4R8DWoMoI7CAwX8_LjQHig")),
+    (
+        n("Noticias"),
+        HomeSource::Browse("UCYfdidRxbB8Qhf0Nx7ioOYw"),
+    ),
+    (
+        n("Deportes"),
+        HomeSource::Browse("UCEgdi0XIXXZ-qJOFPf4JSKw"),
+    ),
+    (
+        n("En directo"),
+        HomeSource::Browse("UC4R8DWoMoI7CAwX8_LjQHig"),
+    ),
     ("Shorts", HomeSource::Shorts),
 ];
 
@@ -216,7 +231,11 @@ impl CardList {
             items.retain(|i| i.kind != Kind::Short);
         }
         let before = self.items.len();
-        let seen: HashSet<(u8, String)> = self.items.iter().map(|x| (x.kind as u8, x.id.clone())).collect();
+        let seen: HashSet<(u8, String)> = self
+            .items
+            .iter()
+            .map(|x| (x.kind as u8, x.id.clone()))
+            .collect();
         for it in items {
             if !seen.contains(&(it.kind as u8, it.id.clone())) {
                 self.model.push(card(&it));
@@ -238,7 +257,12 @@ impl CardList {
         let page = end.saturating_sub(start).max(1);
         let keep = start.saturating_sub(2 * page)..(end + 2 * page).min(self.items.len());
         self.window.set(keep.clone());
-        let far: Vec<usize> = self.requested.iter().copied().filter(|i| !keep.contains(i)).collect();
+        let far: Vec<usize> = self
+            .requested
+            .iter()
+            .copied()
+            .filter(|i| !keep.contains(i))
+            .collect();
         for i in far {
             self.requested.remove(&i);
             self.set_thumb(i, slint::Image::default());
@@ -247,12 +271,16 @@ impl CardList {
         // En una cuadrícula de sólo Shorts, las tarjetas son verticales.
         let wide = !self.only_shorts();
         // Primero las que se ven, luego las de debajo y las de encima.
-        let order = (start..end.min(n)).chain(end.min(n)..(end + page).min(n)).chain((start.saturating_sub(page)..start.min(n)).rev());
+        let order = (start..end.min(n))
+            .chain(end.min(n)..(end + page).min(n))
+            .chain((start.saturating_sub(page)..start.min(n)).rev());
         for i in order {
             if self.requested.insert(i) {
                 let window = self.window.clone();
                 let item = &self.items[i];
-                let done = move |px: thumbs::Pixels| on_ui(move |st| st.with_list(gen, |list| list.set_thumb(i, px.into_image())));
+                let done = move |px: thumbs::Pixels| {
+                    on_ui(move |st| st.with_list(gen, |list| list.set_thumb(i, px.into_image())))
+                };
                 if wide && item.kind != Kind::Channel {
                     thumbs::request_wide(&item.thumbnail, move || window.contains(i), done);
                 } else {
@@ -269,7 +297,11 @@ impl CardList {
             .requested
             .iter()
             .copied()
-            .filter(|&i| self.model.row_data(i).is_some_and(|c| c.thumb.size().width == 0))
+            .filter(|&i| {
+                self.model
+                    .row_data(i)
+                    .is_some_and(|c| c.thumb.size().width == 0)
+            })
             .collect();
         for i in missing {
             self.requested.remove(&i);
@@ -289,7 +321,13 @@ impl CardList {
         for (i, it) in self.items.iter().enumerate() {
             let seen = progress(it);
             if let Some(c) = self.model.row_data(i).filter(|c| c.progress != seen) {
-                self.model.set_row_data(i, Card { progress: seen, ..c });
+                self.model.set_row_data(
+                    i,
+                    Card {
+                        progress: seen,
+                        ..c
+                    },
+                );
             }
         }
     }
@@ -346,7 +384,11 @@ impl Nav {
     }
     fn by_gen(&mut self, gen: u64) -> Option<(&mut Entry, bool)> {
         let index = self.index;
-        self.entries.iter_mut().enumerate().find(|(_, e)| e.list.gen == gen).map(|(i, e)| (e, i == index))
+        self.entries
+            .iter_mut()
+            .enumerate()
+            .find(|(_, e)| e.list.gen == gen)
+            .map(|(i, e)| (e, i == index))
     }
 
     /// Añade una página y descarta las que hubiera «hacia delante».
@@ -454,7 +496,11 @@ impl State {
 
     /// Abre una página nueva (descarta las que hubiera «hacia delante»).
     pub fn navigate(self: &Rc<Self>, route: Route) {
-        let tab = if route == Route::Home { self.default_home_tab() } else { 0 };
+        let tab = if route == Route::Home {
+            self.default_home_tab()
+        } else {
+            0
+        };
         self.open_page(route, tab);
     }
 
@@ -480,7 +526,9 @@ impl State {
     /// Pestañas de Inicio (posiciones en `HOME_TABS`) de una sección que se
     /// ofrecen ahora: los filtros que se ven.
     fn section_tabs(&self, section: Section) -> Vec<usize> {
-        (0..HOME_TABS.len()).filter(|&i| HOME_TABS[i].1.section() == section && self.home_tab_visible(i)).collect()
+        (0..HOME_TABS.len())
+            .filter(|&i| HOME_TABS[i].1.section() == section && self.home_tab_visible(i))
+            .collect()
     }
 
     /// Clic en una sección de la barra lateral.
@@ -525,10 +573,14 @@ impl State {
 
     /// «Volver al vídeo» desde el reproductor reducido.
     pub fn show_watch(self: &Rc<Self>) {
-        let Some(url) = self.current_url.borrow().clone() else { return };
+        let Some(url) = self.current_url.borrow().clone() else {
+            return;
+        };
         let next_is_watch = {
             let nav = self.nav.borrow();
-            nav.entries.get(nav.index + 1).is_some_and(|e| e.route == Route::Watch(url.clone()))
+            nav.entries
+                .get(nav.index + 1)
+                .is_some_and(|e| e.route == Route::Watch(url.clone()))
         };
         if next_is_watch {
             self.leave_current();
@@ -554,7 +606,9 @@ impl State {
     }
 
     fn enter_current(self: &Rc<Self>, fresh: bool) {
-        let Some(route) = self.current_route() else { return };
+        let Some(route) = self.current_route() else {
+            return;
+        };
         if let Route::Watch(url) = route {
             let id = crate::ytdlp::youtube_id(&url);
             self.enter_watch(&url, id, None);
@@ -563,7 +617,9 @@ impl State {
         let (reload, scroll) = {
             let mut nav = self.nav.borrow_mut();
             let Some(e) = nav.current_mut() else { return };
-            let reload = fresh || e.state == LoadState::Error || (e.state == LoadState::Ready && e.list.items.is_empty());
+            let reload = fresh
+                || e.state == LoadState::Error
+                || (e.state == LoadState::Ready && e.list.items.is_empty());
             if !reload {
                 e.list.update_images();
             }
@@ -618,7 +674,8 @@ impl State {
             return;
         }
         let app = self.app();
-        self.video_hidden.set(app.get_video_ready() && self.video_height.get() > 0);
+        self.video_hidden
+            .set(app.get_video_ready() && self.video_height.get() > 0);
         let _ = self.mpv.command_async(&["set", "vid", "no"]);
     }
 
@@ -632,12 +689,21 @@ impl State {
         if self.video_hidden.replace(false) {
             self.app().set_video_ready(false);
             self.video_returning.set(true);
-            let poster = self.current_url.borrow().as_deref().and_then(crate::ytdlp::youtube_id).map(|id| youtube::video_thumb(&id));
+            let poster = self
+                .current_url
+                .borrow()
+                .as_deref()
+                .and_then(crate::ytdlp::youtube_id)
+                .map(|id| youtube::video_thumb(&id));
             self.show_poster(poster);
             // Por si mpv no dibuja ninguno nuevo (p. ej. en pausa).
-            self.returning_timer.start(slint::TimerMode::SingleShot, Duration::from_secs(3), || {
-                crate::with_state(|st| st.video_frame_shown());
-            });
+            self.returning_timer.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_secs(3),
+                || {
+                    crate::with_state(|st| st.video_frame_shown());
+                },
+            );
         }
         let _ = self.mpv.command_async(&["set", "vid", "auto"]);
     }
@@ -654,13 +720,14 @@ impl State {
             self.warm_timer.stop();
             self.show_video_track();
         } else {
-            self.warm_timer.start(slint::TimerMode::SingleShot, Duration::from_secs(2), || {
-                crate::with_state(|st| {
-                    if st.app().get_page() != 1 && st.app().get_has_media() {
-                        st.hide_video_track();
-                    }
-                })
-            });
+            self.warm_timer
+                .start(slint::TimerMode::SingleShot, Duration::from_secs(2), || {
+                    crate::with_state(|st| {
+                        if st.app().get_page() != 1 && st.app().get_has_media() {
+                            st.hide_video_track();
+                        }
+                    })
+                });
         }
     }
 
@@ -699,7 +766,9 @@ impl State {
         let home = (e.route == Route::Home).then(|| HOME_TABS[e.tab].1.section());
         let section = home.map_or_else(Vec::new, |s| self.section_tabs(s));
         let tabs: Vec<&str> = match &e.route {
-            Route::Home if section.len() > 1 => section.iter().map(|&i| i18n::tr(HOME_TABS[i].0)).collect(),
+            Route::Home if section.len() > 1 => {
+                section.iter().map(|&i| i18n::tr(HOME_TABS[i].0)).collect()
+            }
             Route::Search(_) => SEARCH_TABS.iter().map(|t| i18n::tr(t.0)).collect(),
             Route::Channel(_) => e.tabs.iter().map(|t| t.title.as_str()).collect(),
             _ => Vec::new(),
@@ -720,7 +789,9 @@ impl State {
             _ => String::new(),
         };
         app.set_browse_title(match &e.route {
-            Route::Channel(_) | Route::Playlist(_) => header.map(|h| h.title.as_str()).unwrap_or("").into(),
+            Route::Channel(_) | Route::Playlist(_) => {
+                header.map(|h| h.title.as_str()).unwrap_or("").into()
+            }
             _ => "".into(),
         });
         app.set_browse_subtitle(header.map(|h| h.meta.as_str()).unwrap_or("").into());
@@ -764,39 +835,79 @@ impl State {
             let gen = e.list.restart();
             e.state = LoadState::Loading;
             e.continuation = None;
-            (e.route.clone(), e.tab, gen, e.tabs.get(e.tab).map(|t| t.params.clone()), e.query.clone())
+            (
+                e.route.clone(),
+                e.tab,
+                gen,
+                e.tabs.get(e.tab).map(|t| t.params.clone()),
+                e.query.clone(),
+            )
         };
         self.show_entry();
         self.app().set_browse_scroll(0.0);
 
         let spawn = |endpoint: Endpoint, f: Box<dyn FnOnce() -> Result<Page, String> + Send>| {
-            background(f, move |st, result| st.apply_page(gen, result, endpoint, false));
+            background(f, move |st, result| {
+                st.apply_page(gen, result, endpoint, false)
+            });
         };
         match route {
             Route::Home => match HOME_TABS[tab].1 {
-                HomeSource::ForYou => spawn(Endpoint::Feed, Box::new(|| youtube::feed("FEwhat_to_watch"))),
+                HomeSource::ForYou => spawn(
+                    Endpoint::Feed,
+                    Box::new(|| youtube::feed("FEwhat_to_watch")),
+                ),
                 // Con sesión, las suscripciones de la cuenta; sin ella, los canales seguidos.
-                HomeSource::Subscriptions if youtube::signed_in() => {
-                    spawn(Endpoint::Feed, Box::new(|| youtube::feed("FEsubscriptions")))
-                }
+                HomeSource::Subscriptions if youtube::signed_in() => spawn(
+                    Endpoint::Feed,
+                    Box::new(|| youtube::feed("FEsubscriptions")),
+                ),
                 HomeSource::Subscriptions => self.load_subscriptions(gen),
                 HomeSource::History => {
                     let items = self.history.borrow().iter().map(history_item).collect();
-                    self.apply_page(gen, Ok(Page { items, ..Default::default() }), Endpoint::Browse, false);
+                    self.apply_page(
+                        gen,
+                        Ok(Page {
+                            items,
+                            ..Default::default()
+                        }),
+                        Endpoint::Browse,
+                        false,
+                    );
                 }
                 HomeSource::Downloads => {
                     let items = self.downloaded_items();
                     crate::library::save_thumbs(items.iter().map(|i| i.id.clone()).collect());
-                    self.apply_page(gen, Ok(Page { items, ..Default::default() }), Endpoint::Browse, false);
+                    self.apply_page(
+                        gen,
+                        Ok(Page {
+                            items,
+                            ..Default::default()
+                        }),
+                        Endpoint::Browse,
+                        false,
+                    );
                 }
                 HomeSource::Shorts => spawn(Endpoint::Shorts, Box::new(|| youtube::shorts(None))),
-                HomeSource::Browse(id) => spawn(Endpoint::Browse, Box::new(move || youtube::browse(id, None))),
+                HomeSource::Browse(id) => spawn(
+                    Endpoint::Browse,
+                    Box::new(move || youtube::browse(id, None)),
+                ),
             },
             Route::Search(q) => {
-                let filter = SEARCH_TABS.get(tab).map(|t| t.1).unwrap_or(SearchFilter::All);
-                spawn(Endpoint::Search, Box::new(move || youtube::search(&q, filter)));
+                let filter = SEARCH_TABS
+                    .get(tab)
+                    .map(|t| t.1)
+                    .unwrap_or(SearchFilter::All);
+                spawn(
+                    Endpoint::Search,
+                    Box::new(move || youtube::search(&q, filter)),
+                );
             }
-            Route::Channel(id) if !query.is_empty() => spawn(Endpoint::Browse, Box::new(move || youtube::search_channel(&id, &query))),
+            Route::Channel(id) if !query.is_empty() => spawn(
+                Endpoint::Browse,
+                Box::new(move || youtube::search_channel(&id, &query)),
+            ),
             Route::Channel(id) => {
                 spawn(
                     Endpoint::Browse,
@@ -811,12 +922,21 @@ impl State {
                     }),
                 );
             }
-            Route::Playlist(id) => spawn(Endpoint::Browse, Box::new(move || youtube::browse(&format!("VL{id}"), None))),
+            Route::Playlist(id) => spawn(
+                Endpoint::Browse,
+                Box::new(move || youtube::browse(&format!("VL{id}"), None)),
+            ),
             Route::Watch(_) => {}
         }
     }
 
-    fn apply_page(self: &Rc<Self>, gen: u64, mut result: Result<Page, String>, endpoint: Endpoint, append: bool) {
+    fn apply_page(
+        self: &Rc<Self>,
+        gen: u64,
+        mut result: Result<Page, String>,
+        endpoint: Endpoint,
+        append: bool,
+    ) {
         self.trim_soon();
         if self.nav.borrow_mut().by_gen(gen).is_none() {
             return;
@@ -830,34 +950,53 @@ impl State {
         let hide_shorts = self.hide_shorts();
         {
             let mut nav = self.nav.borrow_mut();
-            let Some((e, current)) = nav.by_gen(gen) else { return };
+            let Some((e, current)) = nav.by_gen(gen) else {
+                return;
+            };
             e.list.loading_more = false;
             match result {
                 Ok(page) => {
                     if !append {
                         // Las pestañas del inicio son las de la app, aunque la
                         // página sea un canal de YouTube (Música, Noticias…).
-                        if !page.tabs.is_empty() && matches!(e.route, Route::Channel(_)) && e.query.is_empty() {
+                        if !page.tabs.is_empty()
+                            && matches!(e.route, Route::Channel(_))
+                            && e.query.is_empty()
+                        {
                             e.tabs = page.tabs;
                             e.tab = page.selected_tab;
                         }
                         if page.header.is_some() {
-                            avatar = page.header.as_ref().map(|h| h.avatar.clone()).filter(|a| !a.is_empty());
+                            avatar = page
+                                .header
+                                .as_ref()
+                                .map(|h| h.avatar.clone())
+                                .filter(|a| !a.is_empty());
                             e.header = page.header;
                         }
                     }
                     // Una continuación que no trae nada termina la lista; si
                     // sólo trae repetidos, se pide la siguiente (unas pocas veces).
-                    e.continuation = page.continuation.filter(|_| !page.items.is_empty() || !append).map(|t| (endpoint, t));
+                    e.continuation = page
+                        .continuation
+                        .filter(|_| !page.items.is_empty() || !append)
+                        .map(|t| (endpoint, t));
                     let added = e.list.append(page.items, hide_shorts);
-                    e.list.dry = if added == 0 && append { e.list.dry + 1 } else { 0 };
+                    e.list.dry = if added == 0 && append {
+                        e.list.dry + 1
+                    } else {
+                        0
+                    };
                     more = e.list.dry > 0 && e.list.dry < 4 && e.continuation.is_some() && current;
                     e.state = LoadState::Ready;
                 }
                 Err(err) if append => {
                     e.continuation = None;
                     drop(nav);
-                    self.toast(t!("No se pudieron cargar más resultados: {}", ellipsize(&err, 60)));
+                    self.toast(t!(
+                        "No se pudieron cargar más resultados: {}",
+                        ellipsize(&err, 60)
+                    ));
                     self.show_entry();
                     return;
                 }
@@ -877,18 +1016,22 @@ impl State {
             self.browse_load_more();
         }
         if let Some(url) = avatar {
-            thumbs::request(&url, || true, move |px| {
-                on_ui(move |st| {
-                    let img = px.into_image();
-                    let mut nav = st.nav.borrow_mut();
-                    if let Some((e, current)) = nav.by_gen(gen) {
-                        e.avatar = img.clone();
-                        if current {
-                            st.app().set_browse_avatar(img);
+            thumbs::request(
+                &url,
+                || true,
+                move |px| {
+                    on_ui(move |st| {
+                        let img = px.into_image();
+                        let mut nav = st.nav.borrow_mut();
+                        if let Some((e, current)) = nav.by_gen(gen) {
+                            e.avatar = img.clone();
+                            if current {
+                                st.app().set_browse_avatar(img);
+                            }
                         }
-                    }
-                })
-            });
+                    })
+                },
+            );
         }
     }
 
@@ -899,12 +1042,17 @@ impl State {
             if e.list.loading_more || e.state != LoadState::Ready {
                 return;
             }
-            let Some((endpoint, token)) = e.continuation.clone() else { return };
+            let Some((endpoint, token)) = e.continuation.clone() else {
+                return;
+            };
             e.list.loading_more = true;
             (e.list.gen, endpoint, token)
         };
         self.app().set_browse_loading_more(true);
-        background(move || youtube::continuation(endpoint, &token), move |st, result| st.apply_page(gen, result, endpoint, true));
+        background(
+            move || youtube::continuation(endpoint, &token),
+            move |st, result| st.apply_page(gen, result, endpoint, true),
+        );
     }
 
     /// Clic en un filtro (en Inicio, de la sección de la barra lateral).
@@ -915,7 +1063,11 @@ impl State {
             let Some(e) = nav.current_mut() else { return };
             e.query.clear();
             if e.route == Route::Home {
-                e.tab = self.section_tabs(HOME_TABS[e.tab].1.section()).get(chip).copied().unwrap_or(e.tab);
+                e.tab = self
+                    .section_tabs(HOME_TABS[e.tab].1.section())
+                    .get(chip)
+                    .copied()
+                    .unwrap_or(e.tab);
             } else {
                 e.tab = chip;
             }
@@ -927,7 +1079,12 @@ impl State {
     pub fn browse_search(self: &Rc<Self>, query: &str) {
         {
             let mut nav = self.nav.borrow_mut();
-            let Some(e) = nav.current_mut().filter(|e| matches!(e.route, Route::Channel(_)) && e.query != query.trim()) else { return };
+            let Some(e) = nav
+                .current_mut()
+                .filter(|e| matches!(e.route, Route::Channel(_)) && e.query != query.trim())
+            else {
+                return;
+            };
             e.query = query.trim().to_string();
         }
         self.load_entry();
@@ -935,7 +1092,12 @@ impl State {
 
     /// Ha cambiado el número de tarjetas por fila de la cuadrícula.
     pub fn browse_cols_changed(&self, cols: i32) {
-        if let Some(e) = self.nav.borrow().current().filter(|e| !matches!(e.route, Route::Watch(_))) {
+        if let Some(e) = self
+            .nav
+            .borrow()
+            .current()
+            .filter(|e| !matches!(e.route, Route::Watch(_)))
+        {
             e.list.rows.set_cols(cols.max(1) as usize);
         }
     }
@@ -943,12 +1105,16 @@ impl State {
     /// La interfaz avisa de qué tarjetas se ven.
     pub fn browse_visible(&self, first: i32, end: i32) {
         if let Some(e) = self.nav.borrow_mut().current_mut() {
-            e.list.set_visible(first.max(0) as usize..end.max(0) as usize);
+            e.list
+                .set_visible(first.max(0) as usize..end.max(0) as usize);
         }
     }
 
     pub fn related_visible(&self, first: i32, end: i32) {
-        self.related.borrow_mut().list.set_visible(first.max(0) as usize..end.max(0) as usize);
+        self.related
+            .borrow_mut()
+            .list
+            .set_visible(first.max(0) as usize..end.max(0) as usize);
     }
 
     pub fn set_hide_shorts(self: &Rc<Self>, hide: bool) {
@@ -984,9 +1150,22 @@ impl State {
 
     fn load_subscriptions(self: &Rc<Self>, gen: u64) {
         let subs = self.config.borrow().subscriptions.clone();
-        let cached = self.subs_cache.borrow().as_ref().filter(|(t, _)| t.elapsed() < SUBS_TTL).map(|c| c.1.clone());
+        let cached = self
+            .subs_cache
+            .borrow()
+            .as_ref()
+            .filter(|(t, _)| t.elapsed() < SUBS_TTL)
+            .map(|c| c.1.clone());
         if let Some(items) = cached.or_else(|| subs.is_empty().then(Vec::new)) {
-            self.apply_page(gen, Ok(Page { items, ..Default::default() }), Endpoint::Browse, false);
+            self.apply_page(
+                gen,
+                Ok(Page {
+                    items,
+                    ..Default::default()
+                }),
+                Endpoint::Browse,
+                false,
+            );
             return;
         }
         let load = move || {
@@ -995,8 +1174,14 @@ impl State {
             // Ocho canales a la vez.
             for chunk in subs.chunks(8) {
                 let results: Vec<Result<Vec<(Item, i64)>, String>> = std::thread::scope(|s| {
-                    let handles: Vec<_> = chunk.iter().map(|sub| s.spawn(move || youtube::channel_feed(&sub.id))).collect();
-                    handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("error interno".into()))).collect()
+                    let handles: Vec<_> = chunk
+                        .iter()
+                        .map(|sub| s.spawn(move || youtube::channel_feed(&sub.id)))
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|h| h.join().unwrap_or_else(|_| Err("error interno".into())))
+                        .collect()
                 });
                 for r in results {
                     match r {
@@ -1010,7 +1195,10 @@ impl State {
             if items.is_empty() && !errors.is_empty() {
                 return Err(errors.swap_remove(0));
             }
-            Ok(Page { items, ..Default::default() })
+            Ok(Page {
+                items,
+                ..Default::default()
+            })
         };
         background(load, move |st, result| {
             if let Ok(p) = &result {
@@ -1036,9 +1224,20 @@ impl State {
     /// Elemento de la tarjeta `index` de la página actual o (`related`) del panel.
     fn item_at(&self, related: bool, index: i32) -> Option<Item> {
         if related {
-            self.related.borrow().list.items.get(index as usize).cloned()
+            self.related
+                .borrow()
+                .list
+                .items
+                .get(index as usize)
+                .cloned()
         } else {
-            self.nav.borrow().current()?.list.items.get(index as usize).cloned()
+            self.nav
+                .borrow()
+                .current()?
+                .list
+                .items
+                .get(index as usize)
+                .cloned()
         }
     }
 
@@ -1047,7 +1246,13 @@ impl State {
         match item {
             Some(item) if item.kind == Kind::Short => {
                 let nav = self.nav.borrow();
-                let shorts = nav.current().into_iter().flat_map(|e| &e.list.items).filter(|i| i.kind == Kind::Short).cloned().collect();
+                let shorts = nav
+                    .current()
+                    .into_iter()
+                    .flat_map(|e| &e.list.items)
+                    .filter(|i| i.kind == Kind::Short)
+                    .cloned()
+                    .collect();
                 drop(nav);
                 self.open_short(item, shorts);
             }
@@ -1062,7 +1267,11 @@ impl State {
     fn open_short(self: &Rc<Self>, item: Item, list: Vec<Item>) {
         {
             let mut q = self.shorts.borrow_mut();
-            let items = if list.is_empty() { vec![item.clone()] } else { list };
+            let items = if list.is_empty() {
+                vec![item.clone()]
+            } else {
+                list
+            };
             q.index = items.iter().position(|i| i.id == item.id).unwrap_or(0);
             q.items = items;
             q.continuation = None;
@@ -1094,7 +1303,12 @@ impl State {
                 _ => return,
             }
         };
-        if let Some(e) = self.nav.borrow_mut().current_mut().filter(|e| matches!(e.route, Route::Watch(_))) {
+        if let Some(e) = self
+            .nav
+            .borrow_mut()
+            .current_mut()
+            .filter(|e| matches!(e.route, Route::Watch(_)))
+        {
             e.route = Route::Watch(watch_url(&item.id));
         }
         self.open_video(&item.id, Some(&item));
@@ -1112,7 +1326,12 @@ impl State {
             // primero, ver `prefetch_then`), y de este y del anterior se trae
             // también el principio del vídeo.
             let (i, tools) = (q.index, self.tools.borrow());
-            for (k, preload) in [(i + 3, false), (i + 2, false), (i.wrapping_sub(1), true), (i + 1, true)] {
+            for (k, preload) in [
+                (i + 3, false),
+                (i + 2, false),
+                (i.wrapping_sub(1), true),
+                (i + 1, true),
+            ] {
                 if let Some(item) = q.items.get(k).filter(|i| !i.live) {
                     crate::ytdlp::prefetch_then(&tools, &watch_url(&item.id), move |info| {
                         if preload {
@@ -1161,11 +1380,20 @@ impl State {
             hint.live = item.is_some_and(|i| i.live);
             hint.poster = item.map(|i| i.thumbnail.clone()).filter(|t| !t.is_empty());
         }
-        self.open_watch(watch_url(id), Some(id.to_string()), item.map(|i| i.duration.clone()));
+        self.open_watch(
+            watch_url(id),
+            Some(id.to_string()),
+            item.map(|i| i.duration.clone()),
+        );
     }
 
     /// Abre un vídeo (de YouTube u otra web) en la página del reproductor.
-    pub fn open_watch(self: &Rc<Self>, url: String, video_id: Option<String>, duration: Option<String>) {
+    pub fn open_watch(
+        self: &Rc<Self>,
+        url: String,
+        video_id: Option<String>,
+        duration: Option<String>,
+    ) {
         if self.current_route() != Some(Route::Watch(url.clone())) {
             self.leave_current();
             self.nav.borrow_mut().push(Route::Watch(url.clone()), 0);
@@ -1178,7 +1406,9 @@ impl State {
         self.set_page(1);
         self.play_url(url);
         match video_id {
-            Some(id) if self.related.borrow().video_id != id => self.fetch_related(&id, duration.unwrap_or_default()),
+            Some(id) if self.related.borrow().video_id != id => {
+                self.fetch_related(&id, duration.unwrap_or_default())
+            }
             Some(_) => {}
             None => {
                 self.related.borrow_mut().video_id.clear();
@@ -1198,9 +1428,14 @@ impl State {
         match youtube::classify(text) {
             Target::Search(q) if q.is_empty() => self.go_home(),
             Target::Search(q) => self.navigate(Route::Search(q)),
-            Target::Video(id) if text.contains("/shorts/") => {
-                self.open_short(Item { kind: Kind::Short, id, ..Default::default() }, Vec::new())
-            }
+            Target::Video(id) if text.contains("/shorts/") => self.open_short(
+                Item {
+                    kind: Kind::Short,
+                    id,
+                    ..Default::default()
+                },
+                Vec::new(),
+            ),
             Target::Video(id) => {
                 self.hint.borrow_mut().start = youtube::link_start(text);
                 self.open_video(&id, None)
@@ -1252,7 +1487,10 @@ impl State {
             return;
         }
         let id = id.to_string();
-        background(move || youtube::watch(&id), move |st, result| st.apply_related(gen, result));
+        background(
+            move || youtube::watch(&id),
+            move |st, result| st.apply_related(gen, result),
+        );
     }
 
     fn apply_related(self: &Rc<Self>, gen: u64, result: Result<youtube::Watch, String>) {
@@ -1271,7 +1509,10 @@ impl State {
         app.set_watch_title(w.title.as_str().into());
         app.set_watch_channel(w.channel.as_str().into());
         app.set_watch_subscribers(w.subscribers.as_str().into());
-        let meta: Vec<&str> = [w.views.as_str(), w.date.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
+        let meta: Vec<&str> = [w.views.as_str(), w.date.as_str()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect();
         app.set_watch_meta(meta.join(" · ").into());
         let desc: String = w.description.chars().take(6000).collect();
         app.set_watch_has_description(!desc.trim().is_empty());
@@ -1294,15 +1535,25 @@ impl State {
         };
         app.set_related_state(2);
         if !w.avatar.is_empty() {
-            thumbs::request(&w.avatar, || true, move |px| {
-                on_ui(move |st| {
-                    if st.related.borrow().list.gen == gen {
-                        st.app().set_watch_avatar(px.into_image());
-                    }
-                })
-            });
+            thumbs::request(
+                &w.avatar,
+                || true,
+                move |px| {
+                    on_ui(move |st| {
+                        if st.related.borrow().list.gen == gen {
+                            st.app().set_watch_avatar(px.into_image());
+                        }
+                    })
+                },
+            );
         }
-        self.add_history(HistoryItem { id: video_id, title: w.title, channel: w.channel, channel_id: w.channel_id, duration });
+        self.add_history(HistoryItem {
+            id: video_id,
+            title: w.title,
+            channel: w.channel,
+            channel_id: w.channel_id,
+            duration,
+        });
     }
 
     pub fn related_load_more(self: &Rc<Self>) {
@@ -1311,7 +1562,9 @@ impl State {
             if r.list.loading_more {
                 return;
             }
-            let Some(token) = r.continuation.clone() else { return };
+            let Some(token) = r.continuation.clone() else {
+                return;
+            };
             r.list.loading_more = true;
             (r.list.gen, token)
         };
@@ -1364,7 +1617,9 @@ impl State {
         if self.costly_redraw() || crate::net::offline() {
             return;
         }
-        let Some(item) = item.filter(|i| i.kind == Kind::Video && !i.live) else { return };
+        let Some(item) = item.filter(|i| i.kind == Kind::Video && !i.live) else {
+            return;
+        };
         let app = self.app();
         app.set_preview_frame(slint::Image::default());
         app.set_preview_related(related);
@@ -1384,7 +1639,8 @@ impl State {
     }
 
     fn prefetch_item(&self, item: Option<&Item>) {
-        if let Some(item) = item.filter(|i| matches!(i.kind, Kind::Video | Kind::Short) && !i.live) {
+        if let Some(item) = item.filter(|i| matches!(i.kind, Kind::Video | Kind::Short) && !i.live)
+        {
             crate::ytdlp::prefetch(&self.tools.borrow(), &watch_url(&item.id));
         }
     }
@@ -1424,7 +1680,13 @@ impl State {
     // --- Canales seguidos -------------------------------------------------------
 
     fn is_following(&self, channel_id: &str) -> bool {
-        !channel_id.is_empty() && self.config.borrow().subscriptions.iter().any(|s| s.id == channel_id)
+        !channel_id.is_empty()
+            && self
+                .config
+                .borrow()
+                .subscriptions
+                .iter()
+                .any(|s| s.id == channel_id)
     }
 
     fn toggle_follow(self: &Rc<Self>, id: &str, name: &str, avatar: &str) {
@@ -1437,7 +1699,11 @@ impl State {
                 cfg.subscriptions.remove(pos);
                 false
             } else {
-                cfg.subscriptions.push(Subscription { id: id.into(), name: name.into(), avatar: avatar.into() });
+                cfg.subscriptions.push(Subscription {
+                    id: id.into(),
+                    name: name.into(),
+                    avatar: avatar.into(),
+                });
                 true
             }
         };
@@ -1448,7 +1714,10 @@ impl State {
             self.home_source_changed(HomeSource::Subscriptions);
         }
         self.toast(if now_following {
-            t!("Sigues a {}: sus vídeos nuevos aparecerán en Suscripciones", name)
+            t!(
+                "Sigues a {}: sus vídeos nuevos aparecerán en Suscripciones",
+                name
+            )
         } else {
             t!("Has dejado de seguir a {}", name)
         });
@@ -1465,7 +1734,9 @@ impl State {
         let target = {
             let nav = self.nav.borrow();
             nav.current().and_then(|e| match (&e.route, &e.header) {
-                (Route::Channel(id), Some(h)) => Some((id.clone(), h.title.clone(), h.avatar.clone())),
+                (Route::Channel(id), Some(h)) => {
+                    Some((id.clone(), h.title.clone(), h.avatar.clone()))
+                }
                 _ => None,
             })
         };
@@ -1477,7 +1748,11 @@ impl State {
     pub fn watch_toggle_follow(self: &Rc<Self>) {
         let (id, name, avatar) = {
             let r = self.related.borrow();
-            (r.channel_id.clone(), r.channel.clone(), r.avatar_url.clone())
+            (
+                r.channel_id.clone(),
+                r.channel.clone(),
+                r.avatar_url.clone(),
+            )
         };
         self.toggle_follow(&id, &name, &avatar);
     }
@@ -1548,7 +1823,11 @@ impl State {
                     channel: seen.map(|h| h.channel.clone()).unwrap_or_default(),
                     channel_id: seen.map(|h| h.channel_id.clone()).unwrap_or_default(),
                     duration: seen.map(|h| h.duration.clone()).unwrap_or_default(),
-                    meta: if f.audio_only { t!("Sólo audio · {}", size) } else { size },
+                    meta: if f.audio_only {
+                        t!("Sólo audio · {}", size)
+                    } else {
+                        size
+                    },
                     id: f.id,
                     ..Default::default()
                 }
@@ -1577,12 +1856,22 @@ impl State {
     pub fn offline_home(self: &Rc<Self>) {
         let pending = {
             let nav = self.nav.borrow();
-            nav.current().is_some_and(|e| e.route == Route::Home && matches!(e.state, LoadState::Loading | LoadState::Error))
+            nav.current().is_some_and(|e| {
+                e.route == Route::Home && matches!(e.state, LoadState::Loading | LoadState::Error)
+            })
         };
-        let local = matches!(self.current_home_source(), Some(HomeSource::History | HomeSource::Downloads));
-        if pending && !local && !crate::library::all(&self.config.borrow().library_dirs()).is_empty() {
+        let local = matches!(
+            self.current_home_source(),
+            Some(HomeSource::History | HomeSource::Downloads)
+        );
+        if pending
+            && !local
+            && !crate::library::all(&self.config.borrow().library_dirs()).is_empty()
+        {
             self.show_downloads();
-            self.toast(t!("Sin conexión a Internet: aquí tienes lo que has descargado"));
+            self.toast(t!(
+                "Sin conexión a Internet: aquí tienes lo que has descargado"
+            ));
         } else {
             self.show_entry();
         }
@@ -1594,7 +1883,10 @@ impl State {
         let (failed, watch) = {
             let nav = self.nav.borrow();
             let e = nav.current();
-            (e.is_some_and(|e| e.state == LoadState::Error), e.is_some_and(|e| matches!(e.route, Route::Watch(_))))
+            (
+                e.is_some_and(|e| e.state == LoadState::Error),
+                e.is_some_and(|e| matches!(e.route, Route::Watch(_))),
+            )
         };
         let app = self.app();
         if watch {
@@ -1602,7 +1894,9 @@ impl State {
                 self.related_retry();
             }
             let url = self.current_url.borrow().clone();
-            if let Some(url) = url.filter(|_| !app.get_player_error().is_empty() && self.local.borrow().is_none()) {
+            if let Some(url) =
+                url.filter(|_| !app.get_player_error().is_empty() && self.local.borrow().is_none())
+            {
                 self.play_url(&url);
             }
         } else if failed {

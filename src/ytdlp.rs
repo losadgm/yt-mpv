@@ -65,7 +65,9 @@ pub fn find_in_path(name: &str) -> Option<PathBuf> {
 
 fn is_executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    p.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+    p.metadata()
+        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
 }
 
 pub type VersionCache = Option<(PathBuf, u64, String)>;
@@ -116,11 +118,23 @@ pub fn detect_tools(cache: &VersionCache) -> Tools {
     let usable = version.as_deref().is_some_and(works_with_youtube);
     let (ytdlp, ytdlp_version, ytdlp_outdated) = match (found, usable) {
         (Some(p), true) => (Some(p), version, None),
-        (Some(_), false) => (None, None, Some(version.unwrap_or_else(|| t!("desconocida").into()))),
+        (Some(_), false) => (
+            None,
+            None,
+            Some(version.unwrap_or_else(|| t!("desconocida").into())),
+        ),
         (None, _) => (None, None, None),
     };
 
-    Tools { ytdlp, ytdlp_version, ytdlp_outdated, ffmpeg: find_in_path("ffmpeg").is_some(), qjs: find_qjs(), cookies: None, antibot: None }
+    Tools {
+        ytdlp,
+        ytdlp_version,
+        ytdlp_outdated,
+        ffmpeg: find_in_path("ffmpeg").is_some(),
+        qjs: find_qjs(),
+        cookies: None,
+        antibot: None,
+    }
 }
 
 impl Tools {
@@ -132,7 +146,11 @@ impl Tools {
 }
 
 fn version_of(bin: &Path) -> Option<String> {
-    let out = Command::new(bin).arg("--version").stdin(Stdio::null()).output().ok()?;
+    let out = Command::new(bin)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
     let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && !v.is_empty()).then_some(v)
 }
@@ -161,7 +179,10 @@ impl Tools {
         if let Some((bin, plugins)) = self.antibot.as_ref().filter(|_| mode >= Mode::Js) {
             youtube.push("fetch_pot=always");
             o.push(("plugin-dirs", plugins.display().to_string()));
-            o.push(("extractor-args", format!("youtubepot-bgutilcli:cli_path={}", bin.display())));
+            o.push((
+                "extractor-args",
+                format!("youtubepot-bgutilcli:cli_path={}", bin.display()),
+            ));
         }
         if !youtube.is_empty() {
             o.push(("extractor-args", format!("youtube:{}", youtube.join(";"))));
@@ -181,15 +202,29 @@ impl Tools {
     /// cookies. yt-dlp no lo admite como opción: se lo añade `worker.py`.
     /// Puede hacer una petición: no llamarla en el hilo de la interfaz.
     pub fn session_bearer(&self, mode: Mode) -> Option<String> {
-        (mode == Mode::Account && self.cookies.is_none()).then(crate::youtube::code_bearer).flatten()
+        (mode == Mode::Account && self.cookies.is_none())
+            .then(crate::youtube::code_bearer)
+            .flatten()
     }
 
     /// Siguiente modo a probar tras fallar con `mode` (None: no hay arreglo).
     pub fn next_mode(&self, url: &str, mode: Mode, error: &str) -> Option<Mode> {
         const ACCOUNT: [&str; 4] = ["Sign in", "members", "Private video", "inappropriate"];
         const UNRELATED: [&str; 14] = [
-            "Private video", "members", "Sign in", "terminated", "copyright", "has been removed", "Premieres", "live event",
-            "No space left", "Permission denied", "ffmpeg", "Postprocessing", "resolve", "timed out",
+            "Private video",
+            "members",
+            "Sign in",
+            "terminated",
+            "copyright",
+            "has been removed",
+            "Premieres",
+            "live event",
+            "No space left",
+            "Permission denied",
+            "ffmpeg",
+            "Postprocessing",
+            "resolve",
+            "timed out",
         ];
         youtube_id(url)?;
         // Bloqueo («no eres un robot», 403): con la protección, el token.
@@ -200,12 +235,15 @@ impl Tools {
         if mode < Mode::Account && ACCOUNT.iter().any(|t| error.contains(t)) && self.has_account() {
             return Some(Mode::Account);
         }
-        (mode == Mode::Fast && self.qjs.is_some() && !UNRELATED.iter().any(|t| error.contains(t))).then_some(Mode::Js)
+        (mode == Mode::Fast && self.qjs.is_some() && !UNRELATED.iter().any(|t| error.contains(t)))
+            .then_some(Mode::Js)
     }
 
     /// Opciones comunes de yt-dlp para ese modo.
     fn args(&self, mode: Mode) -> Vec<String> {
-        let mut args: Vec<String> = ["--no-playlist", "--no-colors", "--no-warnings"].map(String::from).into();
+        let mut args: Vec<String> = ["--no-playlist", "--no-colors", "--no-warnings"]
+            .map(String::from)
+            .into();
         for (name, value) in self.mode_options(mode) {
             args.push(format!("--{name}"));
             if !value.is_empty() {
@@ -314,7 +352,10 @@ fn segments<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Segments>, 
         fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
             Ok(None)
         }
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
             #[derive(Deserialize)]
             struct First {
                 #[serde(default)]
@@ -322,14 +363,23 @@ fn segments<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Segments>, 
                 #[serde(default)]
                 fragment_count: Option<u32>,
             }
-            let Some(first) = seq.next_element::<First>()? else { return Ok(None) };
+            let Some(first) = seq.next_element::<First>()? else {
+                return Ok(None);
+            };
             let mut n = 1;
             while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
                 n += 1;
             }
             let count = first.fragment_count.unwrap_or(0).max(n);
-            let base = first.url.as_deref().and_then(|u| u.rsplit_once("&sq=")).filter(|(_, sq)| *sq == "0");
-            Ok(base.map(|(b, _)| Segments { base: b.to_string(), count }))
+            let base = first
+                .url
+                .as_deref()
+                .and_then(|u| u.rsplit_once("&sq="))
+                .filter(|(_, sq)| *sq == "0");
+            Ok(base.map(|(b, _)| Segments {
+                base: b.to_string(),
+                count,
+            }))
         }
     }
     d.deserialize_any(Visitor)
@@ -347,7 +397,10 @@ impl Format {
     }
     pub fn is_storyboard(&self) -> bool {
         self.ext.as_deref() == Some("mhtml")
-            || self.format_note.as_deref().is_some_and(|n| n.contains("storyboard"))
+            || self
+                .format_note
+                .as_deref()
+                .is_some_and(|n| n.contains("storyboard"))
     }
     pub fn has_video(&self) -> bool {
         match self.vcodec.as_deref() {
@@ -364,7 +417,10 @@ impl Format {
         }
     }
     pub fn size(&self) -> Option<u64> {
-        self.filesize.or(self.filesize_approx).filter(|s| *s > 0.0).map(|s| s as u64)
+        self.filesize
+            .or(self.filesize_approx)
+            .filter(|s| *s > 0.0)
+            .map(|s| s as u64)
     }
     fn height_px(&self) -> Option<u32> {
         self.height.map(|h| h as u32).filter(|h| *h > 0)
@@ -373,7 +429,12 @@ impl Format {
     /// vídeos verticales (Shorts) es el ancho.
     pub fn resolution(&self) -> Option<u32> {
         let h = self.height_px()?;
-        Some(self.width.map(|w| w as u32).filter(|w| *w > 0).map_or(h, |w| w.min(h)))
+        Some(
+            self.width
+                .map(|w| w as u32)
+                .filter(|w| *w > 0)
+                .map_or(h, |w| w.min(h)),
+        )
     }
     fn codec_short(c: &str) -> &str {
         let base = c.split('.').next().unwrap_or(c);
@@ -426,16 +487,30 @@ impl Format {
         if self.has_video() && !self.has_audio() {
             detail.push(t!("sin audio").into());
         }
-        if let Some(lang) = self.language.as_deref().filter(|l| !l.is_empty() && !self.has_video()) {
+        if let Some(lang) = self
+            .language
+            .as_deref()
+            .filter(|l| !l.is_empty() && !self.has_video())
+        {
             detail.push(lang.to_string());
         }
-        if self.format_note.as_deref().is_some_and(|n| n.contains("DRC")) {
+        if self
+            .format_note
+            .as_deref()
+            .is_some_and(|n| n.contains("DRC"))
+        {
             detail.push("DRC".into());
         }
-        if self.protocol.as_deref().is_some_and(|p| p.starts_with("m3u8")) {
+        if self
+            .protocol
+            .as_deref()
+            .is_some_and(|p| p.starts_with("m3u8"))
+        {
             detail.push("HLS".into());
         }
-        if let Some(s) = self.size() { detail.push(human_size(s as f64)) }
+        if let Some(s) = self.size() {
+            detail.push(human_size(s as f64))
+        }
         detail.push(format!("id {}", self.format_id));
         (title.join(" · "), detail.join(" · "))
     }
@@ -526,12 +601,21 @@ impl SubTrack {
 }
 
 pub fn lang_base(key: &str) -> String {
-    key.split(['-', '_']).next().unwrap_or(key).to_ascii_lowercase()
+    key.split(['-', '_'])
+        .next()
+        .unwrap_or(key)
+        .to_ascii_lowercase()
 }
 
 /// Tiempo de SRT («01:02:03,456») de `t` milisegundos.
 fn srt_time(t: u64) -> String {
-    format!("{:02}:{:02}:{:02},{:03}", t / 3_600_000, t / 60_000 % 60, t / 1000 % 60, t % 1000)
+    format!(
+        "{:02}:{:02}:{:02},{:03}",
+        t / 3_600_000,
+        t / 60_000 % 60,
+        t / 1000 % 60,
+        t % 1000
+    )
 }
 
 /// Subtítulos generados de YouTube en SRT: cada frase sigue en pantalla
@@ -549,10 +633,23 @@ pub fn tidy_rolling_srt(srt: &str, lang: &str) -> String {
     for block in srt.replace("\r\n", "\n").split("\n\n") {
         let mut lines = block.lines().skip_while(|l| l.trim().is_empty());
         let _index = lines.next();
-        let Some((a, b)) = lines.next().and_then(|t| t.split_once("-->")) else { continue };
-        let (Some(start), Some(end)) = (ms(a), ms(b)) else { continue };
+        let Some((a, b)) = lines.next().and_then(|t| t.split_once("-->")) else {
+            continue;
+        };
+        let (Some(start), Some(end)) = (ms(a), ms(b)) else {
+            continue;
+        };
         let text = lines
-            .map(|l| glue_punctuation(l.split_whitespace().map(|w| (0, w.to_string())).collect(), lang).into_iter().map(|w| w.1).collect::<Vec<_>>().join(" "))
+            .map(|l| {
+                glue_punctuation(
+                    l.split_whitespace().map(|w| (0, w.to_string())).collect(),
+                    lang,
+                )
+                .into_iter()
+                .map(|w| w.1)
+                .collect::<Vec<_>>()
+                .join(" ")
+            })
             .filter(|l| !l.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
@@ -580,7 +677,10 @@ const LINE: usize = 42;
 /// El texto en dos líneas parejas si no cabe en una.
 fn two_lines(text: &str) -> String {
     let middle = text.len() / 2;
-    let cut = text.match_indices(' ').map(|(p, _)| p).min_by_key(|p| p.abs_diff(middle));
+    let cut = text
+        .match_indices(' ')
+        .map(|(p, _)| p)
+        .min_by_key(|p| p.abs_diff(middle));
     match cut.filter(|_| text.chars().count() > LINE) {
         Some(p) => format!("{}\n{}", &text[..p], &text[p + 1..]),
         None => text.to_string(),
@@ -589,12 +689,19 @@ fn two_lines(text: &str) -> String {
 
 /// Traduce un SRT con `translate` (recibe los textos y los devuelve
 /// traducidos), sin cambiar los tiempos.
-pub fn translate_srt(srt: &str, translate: impl FnOnce(&[String]) -> Result<Vec<String>, String>) -> Result<String, String> {
+pub fn translate_srt(
+    srt: &str,
+    translate: impl FnOnce(&[String]) -> Result<Vec<String>, String>,
+) -> Result<String, String> {
     let (heads, texts): (Vec<String>, Vec<String>) = srt
         .split("\n\n")
         .filter_map(|block| {
             let mut lines = block.trim_start().lines();
-            let head = format!("{}\n{}", lines.next()?, lines.next().filter(|l| l.contains("-->"))?);
+            let head = format!(
+                "{}\n{}",
+                lines.next()?,
+                lines.next().filter(|l| l.contains("-->"))?
+            );
             Some((head, lines.collect::<Vec<_>>().join(" ")))
         })
         .unzip();
@@ -602,7 +709,11 @@ pub fn translate_srt(srt: &str, translate: impl FnOnce(&[String]) -> Result<Vec<
         return Err(t!("subtítulos vacíos o no válidos").into());
     }
     let translated = translate(&texts)?;
-    Ok(heads.iter().zip(&translated).map(|(h, t)| format!("{h}\n{}\n\n", two_lines(t.trim()))).collect())
+    Ok(heads
+        .iter()
+        .zip(&translated)
+        .map(|(h, t)| format!("{h}\n{}\n\n", two_lines(t.trim())))
+        .collect())
 }
 
 /// Subtítulos generados de YouTube (formato json3, con el momento de cada
@@ -637,21 +748,35 @@ pub fn auto_captions_srt(json: &str, lang: &str) -> Option<String> {
     /// Silencio entre palabras que corta el subtítulo.
     const PAUSE: u64 = 1500;
     const CLAUSE: [&str; 22] = [
-        "que", "y", "e", "o", "u", "pero", "porque", "sino", "cuando", "donde", "como", "para", "and", "but", "or",
-        "so", "because", "that", "which", "when", "where", "while",
+        "que", "y", "e", "o", "u", "pero", "porque", "sino", "cuando", "donde", "como", "para",
+        "and", "but", "or", "so", "because", "that", "which", "when", "where", "while",
     ];
     let chars = |s: &str| s.chars().count();
 
     let doc: Doc = serde_json::from_str(json).ok()?;
-    let events: Vec<&Event> = doc.events.iter().filter(|e| e.segs.iter().any(|s| !s.utf8.trim().is_empty())).collect();
+    let events: Vec<&Event> = doc
+        .events
+        .iter()
+        .filter(|e| e.segs.iter().any(|s| !s.utf8.trim().is_empty()))
+        .collect();
     // Cada palabra con su momento. Las traducciones no lo traen por palabra:
     // se reparte el tiempo de la línea según su longitud.
     let mut words: Vec<(u64, String)> = Vec::new();
     for (i, e) in events.iter().enumerate() {
-        let end = events.get(i + 1).map_or(e.start + e.duration.unwrap_or(2000), |n| n.start).max(e.start + 1);
-        let times: Vec<u64> = e.segs.iter().map(|s| e.start + s.offset.unwrap_or(0)).collect();
+        let end = events
+            .get(i + 1)
+            .map_or(e.start + e.duration.unwrap_or(2000), |n| n.start)
+            .max(e.start + 1);
+        let times: Vec<u64> = e
+            .segs
+            .iter()
+            .map(|s| e.start + s.offset.unwrap_or(0))
+            .collect();
         for (k, seg) in e.segs.iter().enumerate() {
-            let (from, to) = (times[k], times.get(k + 1).copied().unwrap_or(end).max(times[k]));
+            let (from, to) = (
+                times[k],
+                times.get(k + 1).copied().unwrap_or(end).max(times[k]),
+            );
             let text = seg.utf8.trim();
             let total = chars(text).max(1) as u64;
             let mut pos = 0;
@@ -672,7 +797,9 @@ pub fn auto_captions_srt(json: &str, lang: &str) -> Option<String> {
     for (i, w) in words.iter().enumerate() {
         cur.push(w.clone());
         let sentence = w.1.ends_with(['.', '?', '!', '…', '。', '？', '！']);
-        let pause = words.get(i + 1).is_none_or(|n| n.0.saturating_sub(w.0) > PAUSE);
+        let pause = words
+            .get(i + 1)
+            .is_none_or(|n| n.0.saturating_sub(w.0) > PAUSE);
         if sentence || pause {
             sentences.push(std::mem::take(&mut cur));
         }
@@ -724,7 +851,11 @@ pub fn auto_captions_srt(json: &str, lang: &str) -> Option<String> {
     let mut out = String::new();
     for (i, cue) in cues.iter().enumerate() {
         let (start, last) = (cue[0].0, cue[cue.len() - 1].0);
-        let text = cue.iter().map(|w| w.1.as_str()).collect::<Vec<_>>().join(" ");
+        let text = cue
+            .iter()
+            .map(|w| w.1.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
         let n = chars(&text) as u64;
         // Fin de la voz (la última palabra dura algo) y tiempo para leerlo:
         // unos 17 caracteres por segundo, más un margen.
@@ -734,7 +865,13 @@ pub fn auto_captions_srt(json: &str, lang: &str) -> Option<String> {
             end = end.min(next[0].0);
         }
         let end = end.max(start + 1);
-        out.push_str(&format!("{}\n{} --> {}\n{}\n\n", i + 1, srt_time(start), srt_time(end), two_lines(&text)));
+        out.push_str(&format!(
+            "{}\n{} --> {}\n{}\n\n",
+            i + 1,
+            srt_time(start),
+            srt_time(end),
+            two_lines(&text)
+        ));
     }
     (!out.is_empty()).then_some(out)
 }
@@ -744,7 +881,10 @@ pub fn auto_captions_srt(json: &str, lang: &str) -> Option<String> {
 /// («hola, ¿qué tal?»). En francés, «; : ! ?» y las comillas llevan delante (o
 /// detrás) un espacio fino que no se parte, como manda su ortografía.
 fn glue_punctuation(words: Vec<(u64, String)>, lang: &str) -> Vec<(u64, String)> {
-    const CLOSE: &[char] = &[',', '.', ';', ':', '!', '?', '…', ')', ']', '}', '»', '”', '’', '%', '。', '，', '、', '？', '！', '：', '；', '؟', '،'];
+    const CLOSE: &[char] = &[
+        ',', '.', ';', ':', '!', '?', '…', ')', ']', '}', '»', '”', '’', '%', '。', '，', '、',
+        '？', '！', '：', '；', '؟', '،',
+    ];
     const OPEN: &[char] = &['¿', '¡', '(', '[', '{', '«', '“', '‘'];
     const THIN: char = '\u{202F}';
     let french = lang_base(lang) == "fr";
@@ -768,7 +908,10 @@ fn glue_punctuation(words: Vec<(u64, String)>, lang: &str) -> Vec<(u64, String)>
         }
     }
     if !opening.is_empty() {
-        out.push((out.last().map_or(0, |w| w.0), opening.trim_end_matches(THIN).to_string()));
+        out.push((
+            out.last().map_or(0, |w| w.0),
+            opening.trim_end_matches(THIN).to_string(),
+        ));
     }
     out
 }
@@ -776,25 +919,72 @@ fn glue_punctuation(words: Vec<(u64, String)>, lang: &str) -> Vec<(u64, String)>
 /// Nombre en español de un código de idioma («pt-BR» → «Portugués (Brasil)»).
 pub fn language_name(key: &str) -> String {
     const NAMES: [(&str, &str); 34] = [
-        ("es", n("Español")), ("en", n("Inglés")), ("fr", n("Francés")), ("de", n("Alemán")), ("it", n("Italiano")),
-        ("pt", n("Portugués")), ("ca", n("Catalán")), ("gl", n("Gallego")), ("eu", n("Euskera")), ("ja", n("Japonés")),
-        ("ko", n("Coreano")), ("zh", n("Chino")), ("ru", n("Ruso")), ("ar", n("Árabe")), ("nl", n("Neerlandés")),
-        ("pl", n("Polaco")), ("tr", n("Turco")), ("sv", n("Sueco")), ("no", n("Noruego")), ("da", n("Danés")),
-        ("fi", n("Finés")), ("el", n("Griego")), ("he", n("Hebreo")), ("iw", n("Hebreo")), ("hi", n("Hindi")),
-        ("id", n("Indonesio")), ("uk", n("Ucraniano")), ("cs", n("Checo")), ("ro", n("Rumano")), ("hu", n("Húngaro")),
-        ("vi", n("Vietnamita")), ("th", n("Tailandés")), ("fil", n("Filipino")), ("ms", n("Malayo")),
+        ("es", n("Español")),
+        ("en", n("Inglés")),
+        ("fr", n("Francés")),
+        ("de", n("Alemán")),
+        ("it", n("Italiano")),
+        ("pt", n("Portugués")),
+        ("ca", n("Catalán")),
+        ("gl", n("Gallego")),
+        ("eu", n("Euskera")),
+        ("ja", n("Japonés")),
+        ("ko", n("Coreano")),
+        ("zh", n("Chino")),
+        ("ru", n("Ruso")),
+        ("ar", n("Árabe")),
+        ("nl", n("Neerlandés")),
+        ("pl", n("Polaco")),
+        ("tr", n("Turco")),
+        ("sv", n("Sueco")),
+        ("no", n("Noruego")),
+        ("da", n("Danés")),
+        ("fi", n("Finés")),
+        ("el", n("Griego")),
+        ("he", n("Hebreo")),
+        ("iw", n("Hebreo")),
+        ("hi", n("Hindi")),
+        ("id", n("Indonesio")),
+        ("uk", n("Ucraniano")),
+        ("cs", n("Checo")),
+        ("ro", n("Rumano")),
+        ("hu", n("Húngaro")),
+        ("vi", n("Vietnamita")),
+        ("th", n("Tailandés")),
+        ("fil", n("Filipino")),
+        ("ms", n("Malayo")),
     ];
     const REGIONS: [(&str, &str); 12] = [
-        ("419", n("Latinoamérica")), ("ES", n("España")), ("MX", n("México")), ("BR", n("Brasil")), ("PT", n("Portugal")),
-        ("GB", n("Reino Unido")), ("US", n("EE. UU.")), ("CA", n("Canadá")), ("AR", n("Argentina")), ("Hans", n("simplificado")),
-        ("Hant", n("tradicional")), ("TW", n("Taiwán")),
+        ("419", n("Latinoamérica")),
+        ("ES", n("España")),
+        ("MX", n("México")),
+        ("BR", n("Brasil")),
+        ("PT", n("Portugal")),
+        ("GB", n("Reino Unido")),
+        ("US", n("EE. UU.")),
+        ("CA", n("Canadá")),
+        ("AR", n("Argentina")),
+        ("Hans", n("simplificado")),
+        ("Hant", n("tradicional")),
+        ("TW", n("Taiwán")),
     ];
     let base = lang_base(key);
-    let name = NAMES.iter().find(|(c, _)| *c == base).map(|x| tr(x.1).to_string()).unwrap_or_else(|| key.to_string());
-    let region = key.split(['-', '_']).nth(1).filter(|r| *r != "orig" && !r.eq_ignore_ascii_case(&base));
+    let name = NAMES
+        .iter()
+        .find(|(c, _)| *c == base)
+        .map(|x| tr(x.1).to_string())
+        .unwrap_or_else(|| key.to_string());
+    let region = key
+        .split(['-', '_'])
+        .nth(1)
+        .filter(|r| *r != "orig" && !r.eq_ignore_ascii_case(&base));
     match region {
         Some(r) => {
-            let r = REGIONS.iter().find(|(c, _)| *c == r).map(|x| tr(x.1)).unwrap_or(r);
+            let r = REGIONS
+                .iter()
+                .find(|(c, _)| *c == r)
+                .map(|x| tr(x.1))
+                .unwrap_or(r);
             format!("{name} ({r})")
         }
         None => name,
@@ -805,32 +995,138 @@ pub fn language_name(key: &str) -> String {
 /// traducciones, que tiene más de 100.
 pub fn language_endonym(key: &str) -> String {
     const NAMES: [(&str, &str); 126] = [
-        ("af", "Afrikaans"), ("ak", "Akan"), ("sq", "Shqip"), ("am", "አማርኛ"), ("ar", "العربية"), ("hy", "Հայերեն"),
-        ("as", "অসমীয়া"), ("ay", "Aymar aru"), ("az", "Azərbaycan"), ("bn", "বাংলা"), ("eu", "Euskara"),
-        ("be", "Беларуская"), ("bho", "भोजपुरी"), ("bs", "Bosanski"), ("bg", "Български"), ("my", "မြန်မာ"),
-        ("ca", "Català"), ("ceb", "Cebuano"), ("zh-Hans", "中文（简体）"), ("zh-Hant", "中文（繁體）"), ("co", "Corsu"),
-        ("hr", "Hrvatski"), ("cs", "Čeština"), ("da", "Dansk"), ("dv", "ދިވެހި"), ("nl", "Nederlands"),
-        ("en", "English"), ("eo", "Esperanto"), ("et", "Eesti"), ("ee", "Eʋegbe"), ("fil", "Filipino"),
-        ("fi", "Suomi"), ("fr", "Français"), ("gl", "Galego"), ("lg", "Luganda"), ("ka", "ქართული"),
-        ("de", "Deutsch"), ("el", "Ελληνικά"), ("gn", "Avañeʼẽ"), ("gu", "ગુજરાતી"), ("ht", "Kreyòl ayisyen"),
-        ("ha", "Hausa"), ("haw", "ʻŌlelo Hawaiʻi"), ("iw", "עברית"), ("he", "עברית"), ("hi", "हिन्दी"),
-        ("hmn", "Hmoob"), ("hu", "Magyar"), ("is", "Íslenska"), ("ig", "Igbo"), ("id", "Bahasa Indonesia"),
-        ("ga", "Gaeilge"), ("it", "Italiano"), ("ja", "日本語"), ("jv", "Basa Jawa"), ("kn", "ಕನ್ನಡ"), ("kk", "Қазақ"),
-        ("km", "ខ្មែរ"), ("rw", "Kinyarwanda"), ("ko", "한국어"), ("kri", "Krio"), ("ku", "Kurdî"), ("ky", "Кыргызча"),
-        ("lo", "ລາວ"), ("la", "Latina"), ("lv", "Latviešu"), ("ln", "Lingála"), ("lt", "Lietuvių"),
-        ("lb", "Lëtzebuergesch"), ("mk", "Македонски"), ("mg", "Malagasy"), ("ms", "Bahasa Melayu"),
-        ("ml", "മലയാളം"), ("mt", "Malti"), ("mi", "Māori"), ("mr", "मराठी"), ("mn", "Монгол"), ("ne", "नेपाली"),
-        ("nso", "Sesotho sa Leboa"), ("no", "Norsk"), ("ny", "Chichewa"), ("or", "ଓଡ଼ିଆ"), ("om", "Oromoo"),
-        ("ps", "پښتو"), ("fa", "فارسی"), ("pl", "Polski"), ("pt", "Português"), ("pa", "ਪੰਜਾਬੀ"), ("qu", "Runasimi"),
-        ("ro", "Română"), ("ru", "Русский"), ("sm", "Gagana Samoa"), ("sa", "संस्कृतम्"), ("gd", "Gàidhlig"),
-        ("sr", "Српски"), ("sn", "chiShona"), ("sd", "سنڌي"), ("si", "සිංහල"), ("sk", "Slovenčina"),
-        ("sl", "Slovenščina"), ("so", "Soomaali"), ("st", "Sesotho"), ("es", "Español"), ("su", "Basa Sunda"),
-        ("sw", "Kiswahili"), ("sv", "Svenska"), ("tg", "Тоҷикӣ"), ("ta", "தமிழ்"), ("tt", "Татар"), ("te", "తెలుగు"),
-        ("th", "ไทย"), ("ti", "ትግርኛ"), ("ts", "Xitsonga"), ("tr", "Türkçe"), ("tk", "Türkmen"), ("uk", "Українська"),
-        ("ur", "اردو"), ("ug", "ئۇيغۇرچە"), ("uz", "Oʻzbek"), ("vi", "Tiếng Việt"), ("cy", "Cymraeg"),
-        ("fy", "Frysk"), ("xh", "isiXhosa"), ("yi", "ייִדיש"), ("yo", "Yorùbá"), ("zu", "isiZulu"),
+        ("af", "Afrikaans"),
+        ("ak", "Akan"),
+        ("sq", "Shqip"),
+        ("am", "አማርኛ"),
+        ("ar", "العربية"),
+        ("hy", "Հայերեն"),
+        ("as", "অসমীয়া"),
+        ("ay", "Aymar aru"),
+        ("az", "Azərbaycan"),
+        ("bn", "বাংলা"),
+        ("eu", "Euskara"),
+        ("be", "Беларуская"),
+        ("bho", "भोजपुरी"),
+        ("bs", "Bosanski"),
+        ("bg", "Български"),
+        ("my", "မြန်မာ"),
+        ("ca", "Català"),
+        ("ceb", "Cebuano"),
+        ("zh-Hans", "中文（简体）"),
+        ("zh-Hant", "中文（繁體）"),
+        ("co", "Corsu"),
+        ("hr", "Hrvatski"),
+        ("cs", "Čeština"),
+        ("da", "Dansk"),
+        ("dv", "ދިވެހި"),
+        ("nl", "Nederlands"),
+        ("en", "English"),
+        ("eo", "Esperanto"),
+        ("et", "Eesti"),
+        ("ee", "Eʋegbe"),
+        ("fil", "Filipino"),
+        ("fi", "Suomi"),
+        ("fr", "Français"),
+        ("gl", "Galego"),
+        ("lg", "Luganda"),
+        ("ka", "ქართული"),
+        ("de", "Deutsch"),
+        ("el", "Ελληνικά"),
+        ("gn", "Avañeʼẽ"),
+        ("gu", "ગુજરાતી"),
+        ("ht", "Kreyòl ayisyen"),
+        ("ha", "Hausa"),
+        ("haw", "ʻŌlelo Hawaiʻi"),
+        ("iw", "עברית"),
+        ("he", "עברית"),
+        ("hi", "हिन्दी"),
+        ("hmn", "Hmoob"),
+        ("hu", "Magyar"),
+        ("is", "Íslenska"),
+        ("ig", "Igbo"),
+        ("id", "Bahasa Indonesia"),
+        ("ga", "Gaeilge"),
+        ("it", "Italiano"),
+        ("ja", "日本語"),
+        ("jv", "Basa Jawa"),
+        ("kn", "ಕನ್ನಡ"),
+        ("kk", "Қазақ"),
+        ("km", "ខ្មែរ"),
+        ("rw", "Kinyarwanda"),
+        ("ko", "한국어"),
+        ("kri", "Krio"),
+        ("ku", "Kurdî"),
+        ("ky", "Кыргызча"),
+        ("lo", "ລາວ"),
+        ("la", "Latina"),
+        ("lv", "Latviešu"),
+        ("ln", "Lingála"),
+        ("lt", "Lietuvių"),
+        ("lb", "Lëtzebuergesch"),
+        ("mk", "Македонски"),
+        ("mg", "Malagasy"),
+        ("ms", "Bahasa Melayu"),
+        ("ml", "മലയാളം"),
+        ("mt", "Malti"),
+        ("mi", "Māori"),
+        ("mr", "मराठी"),
+        ("mn", "Монгол"),
+        ("ne", "नेपाली"),
+        ("nso", "Sesotho sa Leboa"),
+        ("no", "Norsk"),
+        ("ny", "Chichewa"),
+        ("or", "ଓଡ଼ିଆ"),
+        ("om", "Oromoo"),
+        ("ps", "پښتو"),
+        ("fa", "فارسی"),
+        ("pl", "Polski"),
+        ("pt", "Português"),
+        ("pa", "ਪੰਜਾਬੀ"),
+        ("qu", "Runasimi"),
+        ("ro", "Română"),
+        ("ru", "Русский"),
+        ("sm", "Gagana Samoa"),
+        ("sa", "संस्कृतम्"),
+        ("gd", "Gàidhlig"),
+        ("sr", "Српски"),
+        ("sn", "chiShona"),
+        ("sd", "سنڌي"),
+        ("si", "සිංහල"),
+        ("sk", "Slovenčina"),
+        ("sl", "Slovenščina"),
+        ("so", "Soomaali"),
+        ("st", "Sesotho"),
+        ("es", "Español"),
+        ("su", "Basa Sunda"),
+        ("sw", "Kiswahili"),
+        ("sv", "Svenska"),
+        ("tg", "Тоҷикӣ"),
+        ("ta", "தமிழ்"),
+        ("tt", "Татар"),
+        ("te", "తెలుగు"),
+        ("th", "ไทย"),
+        ("ti", "ትግርኛ"),
+        ("ts", "Xitsonga"),
+        ("tr", "Türkçe"),
+        ("tk", "Türkmen"),
+        ("uk", "Українська"),
+        ("ur", "اردو"),
+        ("ug", "ئۇيغۇرچە"),
+        ("uz", "Oʻzbek"),
+        ("vi", "Tiếng Việt"),
+        ("cy", "Cymraeg"),
+        ("fy", "Frysk"),
+        ("xh", "isiXhosa"),
+        ("yi", "ייִדיש"),
+        ("yo", "Yorùbá"),
+        ("zu", "isiZulu"),
     ];
-    NAMES.iter().find(|(c, _)| *c == key).or_else(|| NAMES.iter().find(|(c, _)| *c == lang_base(key))).map_or_else(|| key.to_string(), |x| x.1.to_string())
+    NAMES
+        .iter()
+        .find(|(c, _)| *c == key)
+        .or_else(|| NAMES.iter().find(|(c, _)| *c == lang_base(key)))
+        .map_or_else(|| key.to_string(), |x| x.1.to_string())
 }
 
 /// Altura máxima de la calidad automática.
@@ -863,7 +1159,11 @@ impl Storyboard {
         let frame = ((secs.max(0.0) / self.interval) as u32).min(self.frames - 1);
         let per_sheet = self.columns * self.rows;
         let i = frame % per_sheet;
-        (frame / per_sheet, i % self.columns * self.width, i / self.columns * self.height)
+        (
+            frame / per_sheet,
+            i % self.columns * self.width,
+            i / self.columns * self.height,
+        )
     }
 
     pub fn sheet_url(&self, sheet: u32) -> String {
@@ -875,27 +1175,44 @@ impl VideoInfo {
     /// Las vistas previas de la barra, en el tamaño más cercano a 160×90 por
     /// encima (nítidas sin pesar). Los directos no las tienen.
     pub fn storyboard(&self) -> Option<Storyboard> {
-        let duration = self.duration.filter(|d| *d > 0.0 && self.is_live != Some(true))?;
-        let boards = self.formats.iter().filter(|f| f.is_storyboard()).filter_map(|f| {
-            let url = f.url.as_deref().filter(|u| u.contains("$M"))?;
-            let (columns, rows) = (f.columns.filter(|c| *c > 0)?, f.rows.filter(|r| *r > 0)?);
-            let fps = f.fps.filter(|f| *f > 0.0)?;
-            Some(Storyboard {
-                url: url.to_string(),
-                width: f.width? as u32,
-                height: f.height? as u32,
-                columns,
-                rows,
-                interval: 1.0 / fps,
-                frames: (fps * duration).round().max(1.0) as u32,
-            })
-        });
-        boards.min_by_key(|s| if s.width >= 160 { s.width } else { u32::MAX - s.width })
+        let duration = self
+            .duration
+            .filter(|d| *d > 0.0 && self.is_live != Some(true))?;
+        let boards = self
+            .formats
+            .iter()
+            .filter(|f| f.is_storyboard())
+            .filter_map(|f| {
+                let url = f.url.as_deref().filter(|u| u.contains("$M"))?;
+                let (columns, rows) = (f.columns.filter(|c| *c > 0)?, f.rows.filter(|r| *r > 0)?);
+                let fps = f.fps.filter(|f| *f > 0.0)?;
+                Some(Storyboard {
+                    url: url.to_string(),
+                    width: f.width? as u32,
+                    height: f.height? as u32,
+                    columns,
+                    rows,
+                    interval: 1.0 / fps,
+                    frames: (fps * duration).round().max(1.0) as u32,
+                })
+            });
+        boards.min_by_key(|s| {
+            if s.width >= 160 {
+                s.width
+            } else {
+                u32::MAX - s.width
+            }
+        })
     }
 
     /// Formatos útiles (sin miniaturas tipo storyboard), de mejor a peor.
     pub fn useful_formats(&self) -> Vec<Format> {
-        let mut v: Vec<Format> = self.formats.iter().filter(|f| !f.is_storyboard()).cloned().collect();
+        let mut v: Vec<Format> = self
+            .formats
+            .iter()
+            .filter(|f| !f.is_storyboard())
+            .cloned()
+            .collect();
         v.sort_by(|a, b| {
             let key = |f: &Format| {
                 (
@@ -924,24 +1241,47 @@ impl VideoInfo {
         let direct = |f: &&Format| {
             !f.is_storyboard()
                 && if segmented {
-                    f.segmented() && (f.segments.is_some() || f.url.is_some()) && matches!(f.ext.as_deref(), Some("mp4" | "m4a"))
+                    f.segmented()
+                        && (f.segments.is_some() || f.url.is_some())
+                        && matches!(f.ext.as_deref(), Some("mp4" | "m4a"))
                 } else {
-                    f.url.is_some() && matches!(f.protocol.as_deref(), None | Some("https") | Some("http"))
+                    f.url.is_some()
+                        && matches!(f.protocol.as_deref(), None | Some("https") | Some("http"))
                 }
         };
-        let audio = self.formats.iter().filter(direct).filter(|f| f.has_audio() && !f.has_video()).max_by_key(|f| {
-            let opus = f.acodec.as_deref().is_some_and(|c| c.starts_with("opus")) as u8;
-            ((f.language_preference.unwrap_or(-1.0) as i64), opus, f.abr.or(f.tbr).unwrap_or(0.0) as u64)
-        });
+        let audio = self
+            .formats
+            .iter()
+            .filter(direct)
+            .filter(|f| f.has_audio() && !f.has_video())
+            .max_by_key(|f| {
+                let opus = f.acodec.as_deref().is_some_and(|c| c.starts_with("opus")) as u8;
+                (
+                    (f.language_preference.unwrap_or(-1.0) as i64),
+                    opus,
+                    f.abr.or(f.tbr).unwrap_or(0.0) as u64,
+                )
+            });
         if height < 0 {
             return audio.map(|a| (None, Some(a)));
         }
-        let limit = if height > 0 { height as u32 } else { auto_height(light) };
+        let limit = if height > 0 {
+            height as u32
+        } else {
+            auto_height(light)
+        };
         // VP9 da más calidad por bit y casi todas las GPU desde 2016 lo
         // decodifican; AV1 sólo si no hay otro (muy pesado por software). El
         // HDR, sólo si no hay SDR: en equipos antiguos no se puede mostrar.
         fn codec_rank(f: &Format, light: bool) -> u8 {
-            match f.vcodec.as_deref().unwrap_or("").split('.').next().unwrap_or("") {
+            match f
+                .vcodec
+                .as_deref()
+                .unwrap_or("")
+                .split('.')
+                .next()
+                .unwrap_or("")
+            {
                 "avc1" | "avc3" => 2 + light as u8,
                 "vp09" | "vp9" => 3 - light as u8,
                 "av01" => 0,
@@ -949,23 +1289,49 @@ impl VideoInfo {
             }
         }
         fn pick(candidates: Vec<&Format>, limit: u32, light: bool) -> Option<&Format> {
-            let sdr: Vec<&Format> = candidates.iter().copied().filter(|f| f.dynamic_range.as_deref().is_none_or(|d| d == "SDR")).collect();
+            let sdr: Vec<&Format> = candidates
+                .iter()
+                .copied()
+                .filter(|f| f.dynamic_range.as_deref().is_none_or(|d| d == "SDR"))
+                .collect();
             let pool = if sdr.is_empty() { candidates } else { sdr };
-            let fits: Vec<&Format> = pool.iter().copied().filter(|f| f.resolution().is_some_and(|r| r <= limit)).collect();
+            let fits: Vec<&Format> = pool
+                .iter()
+                .copied()
+                .filter(|f| f.resolution().is_some_and(|r| r <= limit))
+                .collect();
             if fits.is_empty() {
-                return pool.into_iter().min_by_key(|f| f.resolution().unwrap_or(u32::MAX));
+                return pool
+                    .into_iter()
+                    .min_by_key(|f| f.resolution().unwrap_or(u32::MAX));
             }
             fits.into_iter().max_by_key(|f| {
                 let fps = f.fps.unwrap_or(30.0);
-                (f.resolution().unwrap_or(0), !(light && fps > 31.0), codec_rank(f, light), fps as u32, f.tbr.unwrap_or(0.0) as u64)
+                (
+                    f.resolution().unwrap_or(0),
+                    !(light && fps > 31.0),
+                    codec_rank(f, light),
+                    fps as u32,
+                    f.tbr.unwrap_or(0.0) as u64,
+                )
             })
         }
-        let video_only: Vec<&Format> = self.formats.iter().filter(direct).filter(|f| f.has_video() && !f.has_audio()).collect();
+        let video_only: Vec<&Format> = self
+            .formats
+            .iter()
+            .filter(direct)
+            .filter(|f| f.has_video() && !f.has_audio())
+            .collect();
         match (pick(video_only, limit, light), audio) {
             (Some(v), Some(a)) => Some((Some(v), Some(a))),
             // Vídeos antiguos: sólo hay formatos con vídeo y audio juntos.
             _ => {
-                let muxed: Vec<&Format> = self.formats.iter().filter(direct).filter(|f| f.has_video() && f.has_audio()).collect();
+                let muxed: Vec<&Format> = self
+                    .formats
+                    .iter()
+                    .filter(direct)
+                    .filter(|f| f.has_video() && f.has_audio())
+                    .collect();
                 pick(muxed, limit, light).map(|m| (Some(m), None))
             }
         }
@@ -974,7 +1340,11 @@ impl VideoInfo {
     /// Alturas de vídeo disponibles (desc.) con su fps máximo.
     pub fn heights(&self) -> Vec<(u32, u32)> {
         let mut map = std::collections::BTreeMap::<u32, u32>::new();
-        for f in self.formats.iter().filter(|f| f.has_video() && !f.is_storyboard()) {
+        for f in self
+            .formats
+            .iter()
+            .filter(|f| f.has_video() && !f.is_storyboard())
+        {
             if let Some(h) = f.resolution() {
                 let fps = f.fps.unwrap_or(0.0).round() as u32;
                 let e = map.entry(h).or_insert(0);
@@ -1002,12 +1372,29 @@ impl VideoInfo {
             .filter(|(k, _)| k.as_str() != "live_chat")
             .filter_map(|(k, f)| {
                 let (url, ext) = pick(f)?;
-                Some(SubTrack { key: k.clone(), label: language_name(k), short: lang_base(k).to_uppercase(), auto: false, translated: false, url, ext })
+                Some(SubTrack {
+                    key: k.clone(),
+                    label: language_name(k),
+                    short: lang_base(k).to_uppercase(),
+                    auto: false,
+                    translated: false,
+                    url,
+                    ext,
+                })
             })
             .collect();
         let rank = |t: &SubTrack| {
             let b = lang_base(&t.key);
-            (if b == ui_lang { 0 } else if b == "en" { 1 } else { 2 }, t.label.clone())
+            (
+                if b == ui_lang {
+                    0
+                } else if b == "en" {
+                    1
+                } else {
+                    2
+                },
+                t.label.clone(),
+            )
         };
         manual.sort_by_key(rank);
 
@@ -1017,11 +1404,18 @@ impl VideoInfo {
             .keys()
             .find(|k| k.ends_with("-orig"))
             .cloned()
-            .or_else(|| self.language.clone().filter(|l| self.automatic_captions.contains_key(l)));
+            .or_else(|| {
+                self.language
+                    .clone()
+                    .filter(|l| self.automatic_captions.contains_key(l))
+            });
         let orig_base = orig_key.as_deref().map(lang_base);
         // Los generados, con el momento de cada palabra (ver `auto_captions_srt`).
         let pick_auto = |fmts: &[SubFormat]| -> Option<(String, String)> {
-            fmts.iter().find(|f| f.ext == "json3" && !f.url.is_empty()).map(|f| (f.url.clone(), f.ext.clone())).or_else(|| pick(fmts))
+            fmts.iter()
+                .find(|f| f.ext == "json3" && !f.url.is_empty())
+                .map(|f| (f.url.clone(), f.ext.clone()))
+                .or_else(|| pick(fmts))
         };
         if let Some(key) = &orig_key {
             if let Some((url, ext)) = pick_auto(&self.automatic_captions[key]) {
@@ -1039,7 +1433,11 @@ impl VideoInfo {
         }
         let has_manual_ui = out.iter().any(|t| !t.auto && lang_base(&t.key) == ui_lang);
         if orig_base.is_some() && orig_base.as_deref() != Some(ui_lang) && !has_manual_ui {
-            if let Some((url, ext)) = self.automatic_captions.get(ui_lang).and_then(|f| pick_auto(f)) {
+            if let Some((url, ext)) = self
+                .automatic_captions
+                .get(ui_lang)
+                .and_then(|f| pick_auto(f))
+            {
                 out.push(SubTrack {
                     key: ui_lang.to_string(),
                     label: t!("{} (traducción automática)", language_name(ui_lang)),
@@ -1060,10 +1458,18 @@ impl VideoInfo {
         if !self.translation_langs.iter().any(|l| l.0 == lang) {
             return None;
         }
-        let orig = self.automatic_captions.iter().find(|(k, _)| k.ends_with("-orig"))?;
-        let f = orig.1.iter().find(|f| f.ext == "json3" && !f.url.is_empty())?;
+        let orig = self
+            .automatic_captions
+            .iter()
+            .find(|(k, _)| k.ends_with("-orig"))?;
+        let f = orig
+            .1
+            .iter()
+            .find(|f| f.ext == "json3" && !f.url.is_empty())?;
         let url = match crate::util::url_param(&f.url, "tlang") {
-            Some(old) => f.url.replacen(&format!("tlang={old}"), &format!("tlang={lang}"), 1),
+            Some(old) => f
+                .url
+                .replacen(&format!("tlang={old}"), &format!("tlang={lang}"), 1),
             None => format!("{}&tlang={lang}", f.url),
         };
         Some(SubTrack {
@@ -1078,7 +1484,10 @@ impl VideoInfo {
     }
 
     pub fn author(&self) -> String {
-        self.channel.clone().or_else(|| self.uploader.clone()).unwrap_or_default()
+        self.channel
+            .clone()
+            .or_else(|| self.uploader.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -1122,9 +1531,21 @@ pub fn fetch_info(tools: &Tools, url: &str) -> Result<(VideoInfo, Mode), String>
 pub fn renewed_link(tools: &Tools, url: &str, id: &str, refused: &str) -> Option<String> {
     static TURN: Mutex<()> = Mutex::new(());
     let _turn = TURN.lock().unwrap();
-    let find = |info: &VideoInfo| info.formats.iter().find(|f| f.format_id == id)?.url.clone().filter(|u| u != refused);
+    let find = |info: &VideoInfo| {
+        info.formats
+            .iter()
+            .find(|f| f.format_id == id)?
+            .url
+            .clone()
+            .filter(|u| u != refused)
+    };
     let key = cache_key(url);
-    let cached = INFO_CACHE.lock().unwrap().iter().find(|e| e.key == key && fresh(e)).and_then(|e| find(&e.info));
+    let cached = INFO_CACHE
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|e| e.key == key && fresh(e))
+        .and_then(|e| find(&e.info));
     if cached.is_some() {
         return cached;
     }
@@ -1176,8 +1597,15 @@ pub fn prefetch_then(tools: &Tools, url: &str, then: impl FnOnce(VideoInfo) + Se
         // De una en una: YouTube desconfía de muchas a la vez.
         static TURN: Mutex<()> = Mutex::new(());
         let _turn = TURN.lock().unwrap();
-        drop(OPENING.1.wait_while(OPENING.0.lock().unwrap(), |n| *n > 0).unwrap());
-        let Some((url, then)) = PENDING.lock().unwrap().pop_back() else { return };
+        drop(
+            OPENING
+                .1
+                .wait_while(OPENING.0.lock().unwrap(), |n| *n > 0)
+                .unwrap(),
+        );
+        let Some((url, then)) = PENDING.lock().unwrap().pop_back() else {
+            return;
+        };
         if let Some((info, _)) = cached_info(&url) {
             then(info);
             return;
@@ -1222,7 +1650,10 @@ fn note_error(error: &str) {
 }
 
 fn recent_bot_check() -> bool {
-    BOT_CHECK.lock().unwrap().is_some_and(|(t, _)| t.elapsed() < BOT_CHECK_TTL)
+    BOT_CHECK
+        .lock()
+        .unwrap()
+        .is_some_and(|(t, _)| t.elapsed() < BOT_CHECK_TTL)
 }
 
 /// Primer modo a probar: si YouTube ha pedido hace poco la comprobación y
@@ -1256,7 +1687,9 @@ fn fetch_info_uncached(tools: &Tools, url: &str) -> Result<(VideoInfo, Mode), St
             result = fetch_info_with(tools, url, mode).map(|i| (i, mode));
             continue;
         }
-        let Some(next) = tools.next_mode(url, mode, error) else { return result };
+        let Some(next) = tools.next_mode(url, mode, error) else {
+            return result;
+        };
         mode = next;
         match fetch_info_with(tools, url, mode) {
             Ok(info) => result = Ok((info, mode)),
@@ -1272,12 +1705,15 @@ fn fetch_info_with(tools: &Tools, url: &str, mode: Mode) -> Result<VideoInfo, St
     }
     let mut cmd = tools.command(mode, tools.session_bearer(mode))?;
     cmd.arg("-J").args(EXTRACT_ARGS).args(["--", url]);
-    let out = cmd.output().map_err(|e| t!("No se pudo ejecutar yt-dlp: {}", e))?;
+    let out = cmd
+        .output()
+        .map_err(|e| t!("No se pudo ejecutar yt-dlp: {}", e))?;
     if !out.status.success() {
         return Err(last_error(&String::from_utf8_lossy(&out.stderr))
             .unwrap_or_else(|| t!("yt-dlp terminó con {}", out.status)));
     }
-    let info = serde_json::from_slice::<VideoInfo>(&out.stdout).map_err(|e| t!("Respuesta de yt-dlp no válida: {}", e))?;
+    let info = serde_json::from_slice::<VideoInfo>(&out.stdout)
+        .map_err(|e| t!("Respuesta de yt-dlp no válida: {}", e))?;
     check_kind(info)
 }
 
@@ -1299,11 +1735,20 @@ fn check_kind(mut info: VideoInfo) -> Result<VideoInfo, String> {
             .automatic_captions
             .iter()
             .filter(|(k, _)| !k.ends_with("-orig"))
-            .map(|(k, v)| (k.clone(), v.first().map(|f| f.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| k.clone())))
+            .map(|(k, v)| {
+                (
+                    k.clone(),
+                    v.first()
+                        .map(|f| f.name.clone())
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or_else(|| k.clone()),
+                )
+            })
             .collect();
         info.translation_langs.sort();
     }
-    info.automatic_captions.retain(|k, _| k.ends_with("-orig") || Some(k) == language.as_ref() || *k == ui);
+    info.automatic_captions
+        .retain(|k, _| k.ends_with("-orig") || Some(k) == language.as_ref() || *k == ui);
     Ok(info)
 }
 
@@ -1325,7 +1770,12 @@ static INFO_CACHE: Mutex<Vec<CachedInfo>> = Mutex::new(Vec::new());
 
 /// Vigente: los enlaces de un directo cambian antes.
 fn fresh(e: &CachedInfo) -> bool {
-    e.at.elapsed() < if e.info.is_live == Some(true) { LIVE_TTL } else { INFO_TTL }
+    e.at.elapsed()
+        < if e.info.is_live == Some(true) {
+            LIVE_TTL
+        } else {
+            INFO_TTL
+        }
 }
 
 fn cache_key(url: &str) -> String {
@@ -1335,13 +1785,20 @@ fn cache_key(url: &str) -> String {
 pub fn cached_info(url: &str) -> Option<(VideoInfo, Mode)> {
     let key = cache_key(url);
     let cache = INFO_CACHE.lock().unwrap();
-    cache.iter().find(|e| e.key == key && fresh(e)).map(|e| (e.info.clone(), e.mode))
+    cache
+        .iter()
+        .find(|e| e.key == key && fresh(e))
+        .map(|e| (e.info.clone(), e.mode))
 }
 
 /// Ya se tiene la información del vídeo (sin copiarla, como `cached_info`).
 fn has_info(url: &str) -> bool {
     let key = cache_key(url);
-    INFO_CACHE.lock().unwrap().iter().any(|e| e.key == key && fresh(e))
+    INFO_CACHE
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| e.key == key && fresh(e))
 }
 
 /// Olvida la información de un vídeo (p. ej. YouTube ha rechazado sus enlaces).
@@ -1357,7 +1814,12 @@ fn store_info(url: &str, info: &VideoInfo, mode: Mode) {
     if cache.len() >= INFO_CACHE_LEN {
         cache.remove(0);
     }
-    cache.push(CachedInfo { key, at: Instant::now(), info: info.clone(), mode });
+    cache.push(CachedInfo {
+        key,
+        at: Instant::now(),
+        info: info.clone(),
+        mode,
+    });
 }
 
 // --- yt-dlp residente --------------------------------------------------------
@@ -1387,7 +1849,11 @@ struct Worker {
 
 impl Worker {
     fn idle(&self) -> bool {
-        self.waiting.lock().unwrap().as_ref().is_none_or(|w| w.is_empty())
+        self.waiting
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_none_or(|w| w.is_empty())
     }
 
     /// Envía una petición; si ya hay otra igual en marcha, se comparte su
@@ -1407,7 +1873,9 @@ impl Worker {
             waiting.insert(id, (request.clone(), vec![tx]));
         }
         self.served += 1;
-        writeln!(self.stdin, "{id} {request}").and_then(|_| self.stdin.flush()).ok()?;
+        writeln!(self.stdin, "{id} {request}")
+            .and_then(|_| self.stdin.flush())
+            .ok()?;
         Some(rx)
     }
 }
@@ -1456,8 +1924,13 @@ fn spawn_worker(bin: &Path) -> Option<Worker> {
     std::thread::spawn(move || {
         // Cada respuesta: el número de la petición y el resultado.
         for line in stdout.lines().map_while(Result::ok) {
-            let Some((id, reply)) = line.split_once(' ') else { continue };
-            let asked = id.parse().ok().and_then(|id: u64| replies.lock().unwrap().as_mut()?.remove(&id));
+            let Some((id, reply)) = line.split_once(' ') else {
+                continue;
+            };
+            let asked = id
+                .parse()
+                .ok()
+                .and_then(|id: u64| replies.lock().unwrap().as_mut()?.remove(&id));
             let reply: Arc<str> = reply.into();
             for tx in asked.into_iter().flat_map(|a| a.1) {
                 let _ = tx.send(reply.clone());
@@ -1472,13 +1945,24 @@ fn spawn_worker(bin: &Path) -> Option<Worker> {
         std::thread::spawn(|| loop {
             std::thread::sleep(Duration::from_secs(20));
             if let Ok(mut slot) = WORKER.try_lock() {
-                if slot.as_ref().is_some_and(|w| w.last_use.elapsed() > WORKER_IDLE && w.idle()) {
+                if slot
+                    .as_ref()
+                    .is_some_and(|w| w.last_use.elapsed() > WORKER_IDLE && w.idle())
+                {
                     *slot = None;
                 }
             }
         });
     });
-    Some(Worker { child, stdin, waiting, bin: bin.to_path_buf(), mtime: mtime_of(bin), served: 0, last_use: Instant::now() })
+    Some(Worker {
+        child,
+        stdin,
+        waiting,
+        bin: bin.to_path_buf(),
+        mtime: mtime_of(bin),
+        served: 0,
+        last_use: Instant::now(),
+    })
 }
 
 #[derive(Deserialize)]
@@ -1501,7 +1985,9 @@ fn worker_extract(tools: &Tools, mode: Mode, url: &str) -> Option<Result<VideoIn
     let asked = Instant::now();
     let answer = {
         let mut slot = WORKER.lock().ok()?;
-        if slot.as_ref().is_some_and(|w| w.bin != bin || w.mtime != mtime_of(&bin) || (w.served >= WORKER_MAX_SERVED && w.idle())) {
+        if slot.as_ref().is_some_and(|w| {
+            w.bin != bin || w.mtime != mtime_of(&bin) || (w.served >= WORKER_MAX_SERVED && w.idle())
+        }) {
             *slot = None;
         }
         if slot.is_none() {
@@ -1524,7 +2010,9 @@ fn worker_extract(tools: &Tools, mode: Mode, url: &str) -> Option<Result<VideoIn
     Some(match (reply.ok, reply.info) {
         (true, Some(info)) => check_kind(info),
         (_, _) => {
-            let e = reply.error.unwrap_or_else(|| t!("yt-dlp no devolvió información").into());
+            let e = reply
+                .error
+                .unwrap_or_else(|| t!("yt-dlp no devolvió información").into());
             Err(last_error(&e).unwrap_or(e))
         }
     })
@@ -1536,7 +2024,13 @@ fn last_error(stderr: &str) -> Option<String> {
         .rev()
         .find(|l| l.starts_with("ERROR:"))
         .map(clean_error)
-        .or_else(|| stderr.lines().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_string()))
+        .or_else(|| {
+            stderr
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .map(|l| l.trim().to_string())
+        })
 }
 
 pub fn clean_error(line: &str) -> String {
@@ -1561,16 +2055,25 @@ pub fn clean_error(line: &str) -> String {
 fn vpn_name() -> Option<&'static str> {
     use std::net::ToSocketAddrs;
     let addr = ("www.youtube.com", 443).to_socket_addrs().ok()?.next()?;
-    let out = Command::new("ip").args(["-o", "route", "get", &addr.ip().to_string()]).output().ok()?;
+    let out = Command::new("ip")
+        .args(["-o", "route", "get", &addr.ip().to_string()])
+        .output()
+        .ok()?;
     let route = String::from_utf8_lossy(&out.stdout);
     vpn_of_route(&route)
 }
 
 fn vpn_of_route(route: &str) -> Option<&'static str> {
-    let dev = route.split_whitespace().skip_while(|w| *w != "dev").nth(1)?;
+    let dev = route
+        .split_whitespace()
+        .skip_while(|w| *w != "dev")
+        .nth(1)?;
     if dev == "CloudflareWARP" {
         Some("Cloudflare WARP")
-    } else if ["proton", "nordlynx", "mullvad", "wg", "tun"].iter().any(|p| dev.starts_with(p)) {
+    } else if ["proton", "nordlynx", "mullvad", "wg", "tun"]
+        .iter()
+        .any(|p| dev.starts_with(p))
+    {
         Some(t!("una VPN"))
     } else {
         None
@@ -1600,7 +2103,14 @@ pub fn friendly_error(e: &str) -> Option<String> {
         t!("Es un vídeo privado.")
     } else if e.contains("members") && e.contains("channel") {
         t!("Vídeo exclusivo para los miembros del canal.")
-    } else if ["Video unavailable", "This video is not available", "has been removed"].iter().any(|t| e.contains(t)) {
+    } else if [
+        "Video unavailable",
+        "This video is not available",
+        "has been removed",
+    ]
+    .iter()
+    .any(|t| e.contains(t))
+    {
         t!("Este vídeo no está disponible.")
     } else {
         return None;
@@ -1619,8 +2129,11 @@ pub enum Container {
     Webm,
 }
 
-pub const CONTAINERS: [(&str, Container); 3] =
-    [("MP4", Container::Mp4), ("MKV", Container::Mkv), ("WebM", Container::Webm)];
+pub const CONTAINERS: [(&str, Container); 3] = [
+    ("MP4", Container::Mp4),
+    ("MKV", Container::Mkv),
+    ("WebM", Container::Webm),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AudioFormat {
@@ -1643,8 +2156,13 @@ pub const AUDIO_FORMATS: [(&str, AudioFormat); 7] = [
     (n("Original (sin recodificar)"), AudioFormat::Original),
 ];
 
-pub const AUDIO_QUALITIES: [(&str, &str); 5] =
-    [(n("Máxima (VBR)"), "0"), ("320 kbps", "320K"), ("256 kbps", "256K"), ("192 kbps", "192K"), ("128 kbps", "128K")];
+pub const AUDIO_QUALITIES: [(&str, &str); 5] = [
+    (n("Máxima (VBR)"), "0"),
+    ("320 kbps", "320K"),
+    ("256 kbps", "256K"),
+    ("192 kbps", "192K"),
+    ("128 kbps", "128K"),
+];
 
 impl AudioFormat {
     fn arg(self) -> &'static str {
@@ -1659,32 +2177,67 @@ impl AudioFormat {
         }
     }
     pub fn is_lossy(self) -> bool {
-        matches!(self, AudioFormat::Mp3 | AudioFormat::M4a | AudioFormat::Opus | AudioFormat::Vorbis)
+        matches!(
+            self,
+            AudioFormat::Mp3 | AudioFormat::M4a | AudioFormat::Opus | AudioFormat::Vorbis
+        )
     }
 }
 
 #[derive(Clone, Debug)]
 pub enum DownloadRequest {
     /// `subtitles`: pista a incrustar (clave de idioma de yt-dlp y si es automática).
-    Video { max_height: Option<u32>, container: Container, prefer_h264: bool, subtitles: Option<(String, bool)>, metadata: bool },
-    Audio { format: AudioFormat, quality: &'static str, metadata: bool },
-    Format { format_id: String, video_only: bool, metadata: bool },
+    Video {
+        max_height: Option<u32>,
+        container: Container,
+        prefer_h264: bool,
+        subtitles: Option<(String, bool)>,
+        metadata: bool,
+    },
+    Audio {
+        format: AudioFormat,
+        quality: &'static str,
+        metadata: bool,
+    },
+    Format {
+        format_id: String,
+        video_only: bool,
+        metadata: bool,
+    },
 }
 
 impl DownloadRequest {
     pub fn summary(&self) -> String {
         match self {
-            DownloadRequest::Video { max_height, container, .. } => {
-                let c = CONTAINERS.iter().find(|(_, c)| c == container).map(|x| x.0).unwrap_or("");
+            DownloadRequest::Video {
+                max_height,
+                container,
+                ..
+            } => {
+                let c = CONTAINERS
+                    .iter()
+                    .find(|(_, c)| c == container)
+                    .map(|x| x.0)
+                    .unwrap_or("");
                 match max_height {
                     Some(h) => t!("Vídeo · {} · hasta {}p", c, h),
                     None => t!("Vídeo · {} · mejor calidad", c),
                 }
             }
-            DownloadRequest::Audio { format, quality, .. } => {
-                let f = AUDIO_FORMATS.iter().find(|(_, f)| f == format).map(|x| tr(x.0)).unwrap_or("");
+            DownloadRequest::Audio {
+                format, quality, ..
+            } => {
+                let f = AUDIO_FORMATS
+                    .iter()
+                    .find(|(_, f)| f == format)
+                    .map(|x| tr(x.0))
+                    .unwrap_or("");
                 if format.is_lossy() {
-                    let q = AUDIO_QUALITIES.iter().find(|(_, q)| q == quality).map(|x| tr(x.0)).unwrap_or("");
+                    let q = AUDIO_QUALITIES
+                        .iter()
+                        .find(|(_, q)| q == quality)
+                        .map(|x| tr(x.0))
+                        .unwrap_or("");
                     format!("Audio · {f} · {q}")
                 } else {
                     format!("Audio · {f}")
@@ -1702,7 +2255,13 @@ pub fn download_args(tools: &Tools, req: &DownloadRequest) -> Vec<String> {
     let mut push = |s: &str| a.push(s.to_string());
     let ff = tools.ffmpeg;
     match req {
-        DownloadRequest::Video { max_height, container, prefer_h264, subtitles, metadata } => {
+        DownloadRequest::Video {
+            max_height,
+            container,
+            prefer_h264,
+            subtitles,
+            metadata,
+        } => {
             push("-f");
             // Sin ffmpeg no se pueden unir pistas: sólo formatos con audio y vídeo.
             push(if ff { "bv*+ba/b" } else { "b" });
@@ -1723,12 +2282,20 @@ pub fn download_args(tools: &Tools, req: &DownloadRequest) -> Vec<String> {
                     Container::Webm => "webm/mkv",
                 });
                 if let Some((key, auto)) = subtitles {
-                    push(if *auto { "--write-auto-subs" } else { "--write-subs" });
+                    push(if *auto {
+                        "--write-auto-subs"
+                    } else {
+                        "--write-subs"
+                    });
                     push("--sub-langs");
                     push(key);
                     // WebM sólo admite WebVTT; YouTube da SRT limpio para el resto.
                     push("--sub-format");
-                    push(if *container == Container::Webm { "vtt/best" } else { "srt/vtt/best" });
+                    push(if *container == Container::Webm {
+                        "vtt/best"
+                    } else {
+                        "srt/vtt/best"
+                    });
                     push("--embed-subs");
                 }
                 if *metadata {
@@ -1740,7 +2307,11 @@ pub fn download_args(tools: &Tools, req: &DownloadRequest) -> Vec<String> {
                 }
             }
         }
-        DownloadRequest::Audio { format, quality, metadata } => {
+        DownloadRequest::Audio {
+            format,
+            quality,
+            metadata,
+        } => {
             push("-f");
             if ff {
                 push("ba/b");
@@ -1761,7 +2332,11 @@ pub fn download_args(tools: &Tools, req: &DownloadRequest) -> Vec<String> {
                 push("ba[acodec!=none][vcodec=none]/ba");
             }
         }
-        DownloadRequest::Format { format_id, video_only, metadata } => {
+        DownloadRequest::Format {
+            format_id,
+            video_only,
+            metadata,
+        } => {
             push("-f");
             if *video_only && ff {
                 push(&format!("{format_id}+ba"));
@@ -1785,7 +2360,13 @@ pub enum StreamKind {
 
 #[derive(Debug, Clone)]
 pub enum DlEvent {
-    Progress { kind: StreamKind, downloaded: u64, total: Option<u64>, speed: Option<f64>, eta: Option<f64> },
+    Progress {
+        kind: StreamKind,
+        downloaded: u64,
+        total: Option<u64>,
+        speed: Option<f64>,
+        eta: Option<f64>,
+    },
     PostProcess(String),
     Finished(Option<PathBuf>),
     Failed(String),
@@ -1830,7 +2411,10 @@ pub fn spawn_download(
         "download:[ytmpv-dl] %(progress.status)s %(progress.downloaded_bytes)s %(progress.total_bytes)s \
          %(progress.total_bytes_estimate)s %(progress.speed)s %(progress.eta)s %(info.vcodec)s %(info.acodec)s",
     ]);
-    cmd.args(["--progress-template", "postprocess:[ytmpv-pp] %(progress.status)s %(progress.postprocessor)s"]);
+    cmd.args([
+        "--progress-template",
+        "postprocess:[ytmpv-pp] %(progress.status)s %(progress.postprocessor)s",
+    ]);
     cmd.arg("-P").arg(out_dir);
     cmd.args(["-o", OUTPUT_TEMPLATE, "--", url]);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -1842,7 +2426,9 @@ pub fn spawn_download(
         });
     }
 
-    let mut child = cmd.spawn().map_err(|e| t!("No se pudo ejecutar yt-dlp: {}", e))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| t!("No se pudo ejecutar yt-dlp: {}", e))?;
     let pgid = child.id() as i32;
     let cancelled = Arc::new(AtomicBool::new(false));
     let on_event = Arc::new(on_event);
@@ -1867,7 +2453,9 @@ pub fn spawn_download(
                         (false, true) => StreamKind::Audio,
                         _ => StreamKind::Both,
                     };
-                    let total = parse_num(p[2]).or_else(|| parse_num(p[3])).map(|t| t as u64);
+                    let total = parse_num(p[2])
+                        .or_else(|| parse_num(p[3]))
+                        .map(|t| t as u64);
                     on_event(DlEvent::Progress {
                         kind,
                         downloaded: parse_num(p[1]).unwrap_or(0.0) as u64,
@@ -1914,7 +2502,11 @@ pub fn spawn_download(
         match status {
             Ok(s) if s.success() => on_event(DlEvent::Finished(final_path.lock().unwrap().take())),
             Ok(s) => {
-                let msg = last_error.lock().unwrap().take().unwrap_or_else(|| t!("yt-dlp terminó con {}", s));
+                let msg = last_error
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .unwrap_or_else(|| t!("yt-dlp terminó con {}", s));
                 note_error(&msg);
                 on_event(DlEvent::Failed(msg))
             }
@@ -1930,8 +2522,15 @@ pub fn spawn_download(
 // ---------------------------------------------------------------------------
 
 fn python_ok() -> bool {
-    let Ok(out) = Command::new("python3").arg("--version").output() else { return false };
-    version_at_least(String::from_utf8_lossy(&out.stdout).trim().trim_start_matches("Python "), (3, 10))
+    let Ok(out) = Command::new("python3").arg("--version").output() else {
+        return false;
+    };
+    version_at_least(
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .trim_start_matches("Python "),
+        (3, 10),
+    )
 }
 
 /// Descarga la última versión oficial de yt-dlp en el directorio de la app.
@@ -1948,27 +2547,42 @@ pub fn install_ytdlp() -> Result<PathBuf, String> {
     let url = format!("https://github.com/yt-dlp/yt-dlp/releases/latest/download/{asset}");
     let tmp = dir.join("yt-dlp.part");
     let dest = dir.join("yt-dlp");
-    crate::youtube::download_to(&url, &tmp).map_err(|e| t!("No se pudo descargar yt-dlp: {}", e))?;
+    crate::youtube::download_to(&url, &tmp)
+        .map_err(|e| t!("No se pudo descargar yt-dlp: {}", e))?;
     install_executable(&tmp, &dest)?;
-    version_of(&dest).ok_or_else(|| t!("yt-dlp descargado pero no se puede ejecutar").to_string())?;
+    version_of(&dest)
+        .ok_or_else(|| t!("yt-dlp descargado pero no se puede ejecutar").to_string())?;
     Ok(dest)
 }
 
 fn install_executable(src: &Path, dest: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(src, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    std::fs::set_permissions(src, std::fs::Permissions::from_mode(0o755))
+        .map_err(|e| e.to_string())?;
     std::fs::rename(src, dest).map_err(|e| e.to_string())
 }
 
 /// Ejecuta `yt-dlp -U`. Devuelve el mensaje resumido.
 pub fn update_ytdlp(bin: &Path) -> Result<String, String> {
-    let out = Command::new(bin).arg("-U").stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
-    let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let out = Command::new(bin)
+        .arg("-U")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     if out.status.success() {
         let line = text
             .lines()
             .rev()
-            .find(|l| l.contains("Updated yt-dlp") || l.contains("up to date") || l.contains("Latest version"))
+            .find(|l| {
+                l.contains("Updated yt-dlp")
+                    || l.contains("up to date")
+                    || l.contains("Latest version")
+            })
             .unwrap_or("yt-dlp actualizado");
         Ok(line.trim().to_string())
     } else {
@@ -2014,7 +2628,9 @@ pub fn format_time(secs: f64) -> String {
 /// Devuelve `None` si no es una URL http(s).
 pub fn normalize_url(input: &str) -> Option<String> {
     let s = input.trim();
-    let s = if !s.contains("://") && (s.starts_with("youtu") || s.starts_with("www.") || s.starts_with("m.")) {
+    let s = if !s.contains("://")
+        && (s.starts_with("youtu") || s.starts_with("www.") || s.starts_with("m."))
+    {
         format!("https://{s}")
     } else {
         s.to_string()
@@ -2022,19 +2638,33 @@ pub fn normalize_url(input: &str) -> Option<String> {
     if !(s.starts_with("http://") || s.starts_with("https://")) || s.contains(char::is_whitespace) {
         return None;
     }
-    Some(youtube_id(&s).map(|id| crate::nav::watch_url(&id)).unwrap_or(s))
+    Some(
+        youtube_id(&s)
+            .map(|id| crate::nav::watch_url(&id))
+            .unwrap_or(s),
+    )
 }
 
 /// Servidor (sin «www.», «m.» ni «music.») y resto de una URL.
 pub fn split_url(url: &str) -> Option<(&str, &str)> {
     let rest = url.split_once("://")?.1;
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-    Some((host.trim_start_matches("www.").trim_start_matches("m.").trim_start_matches("music."), path))
+    Some((
+        host.trim_start_matches("www.")
+            .trim_start_matches("m.")
+            .trim_start_matches("music."),
+        path,
+    ))
 }
 
 pub fn youtube_id(url: &str) -> Option<String> {
     let (host, path) = split_url(url)?;
-    let valid = |id: &str| id.len() == 11 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    let valid = |id: &str| {
+        id.len() == 11
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
     let id = match host {
         "youtu.be" => path.split(['?', '#', '/']).next().map(str::to_string),
         "youtube.com" | "youtube-nocookie.com" => {
@@ -2044,7 +2674,9 @@ pub fn youtube_id(url: &str) -> Option<String> {
             } else {
                 let mut parts = p.split('/');
                 match parts.next() {
-                    Some("shorts" | "live" | "embed" | "v" | "e") => parts.next().map(str::to_string),
+                    Some("shorts" | "live" | "embed" | "v" | "e") => {
+                        parts.next().map(str::to_string)
+                    }
                     _ => None,
                 }
             }
@@ -2065,7 +2697,10 @@ mod tests {
         let srt = "1\n00:00:01,000 --> 00:00:02,000\nHello\nworld\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n\n";
         let out = translate_srt(srt, |t| {
             assert_eq!(t, ["Hello world", "Bye"]);
-            Ok(vec!["Una traducción bastante más larga que el texto original".into(), "Adiós".into()])
+            Ok(vec![
+                "Una traducción bastante más larga que el texto original".into(),
+                "Adiós".into(),
+            ])
         });
         assert_eq!(
             out.unwrap(),
@@ -2092,9 +2727,15 @@ mod tests {
         assert_eq!(board.locate(69.0), (0, 160, 90));
         assert_eq!(board.locate(260.0), (1, 160, 0));
         assert_eq!(board.locate(5000.0).0, 3);
-        assert_eq!(board.sheet_url(1), "https://i.ytimg.com/sb/x/Lsb1/M1.jpg?sigh=s");
-        let live: VideoInfo = serde_json::from_value(serde_json::json!({ "id": "x", "is_live": true, "duration": 10.0,
-            "formats": [sb("sb0", 160, 90, 5, 5, 0.5)] })).unwrap();
+        assert_eq!(
+            board.sheet_url(1),
+            "https://i.ytimg.com/sb/x/Lsb1/M1.jpg?sigh=s"
+        );
+        let live: VideoInfo = serde_json::from_value(
+            serde_json::json!({ "id": "x", "is_live": true, "duration": 10.0,
+            "formats": [sb("sb0", 160, 90, 5, 5, 0.5)] }),
+        )
+        .unwrap();
         assert!(live.storyboard().is_none());
     }
 
@@ -2110,22 +2751,39 @@ mod tests {
         }))
         .unwrap();
         let s = f.segments.as_ref().unwrap();
-        assert_eq!((s.base.as_str(), s.count), ("https://x.googlevideo.com/videoplayback?id=a&itag=136", 3));
+        assert_eq!(
+            (s.base.as_str(), s.count),
+            ("https://x.googlevideo.com/videoplayback?id=a&itag=136", 3)
+        );
         // Compactada por worker.py: sólo el primero, con el total.
         let f: Format = serde_json::from_value(serde_json::json!({ "format_id": "140", "fragments": [{ "url": "https://h/v?a=1&sq=0", "fragment_count": 4109 }] })).unwrap();
         assert_eq!(f.segments.map(|s| s.count), Some(4109));
         // Trozos de otras webs (sin «sq») o lista vacía: nada.
-        let f: Format = serde_json::from_value(serde_json::json!({ "format_id": "x", "fragments": [{ "path": "seg-1.m4s" }] })).unwrap();
+        let f: Format = serde_json::from_value(
+            serde_json::json!({ "format_id": "x", "fragments": [{ "path": "seg-1.m4s" }] }),
+        )
+        .unwrap();
         assert!(f.segments.is_none());
-        let f: Format = serde_json::from_value(serde_json::json!({ "format_id": "x", "fragments": null })).unwrap();
+        let f: Format =
+            serde_json::from_value(serde_json::json!({ "format_id": "x", "fragments": null }))
+                .unwrap();
         assert!(f.segments.is_none());
     }
 
     #[test]
     fn vpn_route() {
-        assert_eq!(vpn_of_route("142.251.155.4 dev CloudflareWARP table 65743 src 172.16.0.2 uid 1000"), Some("Cloudflare WARP"));
-        assert_eq!(vpn_of_route("142.251.155.4 dev wg0 src 10.2.0.2 uid 1000"), Some(t!("una VPN")));
-        assert_eq!(vpn_of_route("142.251.155.4 via 192.168.1.1 dev wlp0s20f3 src 192.168.1.151 uid 1000"), None);
+        assert_eq!(
+            vpn_of_route("142.251.155.4 dev CloudflareWARP table 65743 src 172.16.0.2 uid 1000"),
+            Some("Cloudflare WARP")
+        );
+        assert_eq!(
+            vpn_of_route("142.251.155.4 dev wg0 src 10.2.0.2 uid 1000"),
+            Some(t!("una VPN"))
+        );
+        assert_eq!(
+            vpn_of_route("142.251.155.4 via 192.168.1.1 dev wlp0s20f3 src 192.168.1.151 uid 1000"),
+            None
+        );
         assert_eq!(vpn_of_route(""), None);
     }
 
@@ -2134,7 +2792,10 @@ mod tests {
     #[test]
     fn auto_captions() {
         let words = |start: u64, ws: &[(&str, u64)]| {
-            let segs: Vec<_> = ws.iter().map(|(w, o)| serde_json::json!({ "utf8": w, "tOffsetMs": o })).collect();
+            let segs: Vec<_> = ws
+                .iter()
+                .map(|(w, o)| serde_json::json!({ "utf8": w, "tOffsetMs": o }))
+                .collect();
             serde_json::json!({ "tStartMs": start, "dDurationMs": 4000, "segs": segs })
         };
         let json = serde_json::json!({ "events": [
@@ -2148,8 +2809,15 @@ mod tests {
         let srt = auto_captions_srt(&json, "en").unwrap();
         let cues: Vec<&str> = srt.split("\n\n").filter(|c| !c.is_empty()).collect();
         assert_eq!(cues.len(), 3, "{srt}");
-        assert!(cues[0].ends_with("00:00:00,000 --> 00:00:01,000\nHola a todos."), "{srt}");
-        assert!(cues[1].contains("00:00:01,000 --> 00:00:03,") && cues[1].ends_with("Hoy vamos a ver algo."), "{srt}");
+        assert!(
+            cues[0].ends_with("00:00:00,000 --> 00:00:01,000\nHola a todos."),
+            "{srt}"
+        );
+        assert!(
+            cues[1].contains("00:00:01,000 --> 00:00:03,")
+                && cues[1].ends_with("Hoy vamos a ver algo."),
+            "{srt}"
+        );
         // El último, un rato para leerlo y fuera (no hasta el siguiente).
         assert!(cues[2].contains("00:00:09,000 --> 00:00:10,"), "{srt}");
 
@@ -2160,19 +2828,43 @@ mod tests {
             .map(|(i, w)| (format!(" {w}"), i as u64 * 300))
             .collect();
         let refs: Vec<(&str, u64)> = long.iter().map(|(w, o)| (w.as_str(), *o)).collect();
-        let srt = auto_captions_srt(&serde_json::json!({ "events": [words(0, &refs)] }).to_string(), "en").unwrap();
-        let texts: Vec<String> = srt.split("\n\n").filter(|c| !c.is_empty()).map(|c| c.lines().skip(2).collect::<Vec<_>>().join(" ")).collect();
-        assert_eq!(texts, ["Esta es una frase bastante larga,", "que no cabe en un solo subtítulo de dos líneas y hay que partirla en dos."]);
+        let srt = auto_captions_srt(
+            &serde_json::json!({ "events": [words(0, &refs)] }).to_string(),
+            "en",
+        )
+        .unwrap();
+        let texts: Vec<String> = srt
+            .split("\n\n")
+            .filter(|c| !c.is_empty())
+            .map(|c| c.lines().skip(2).collect::<Vec<_>>().join(" "))
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "Esta es una frase bastante larga,",
+                "que no cabe en un solo subtítulo de dos líneas y hay que partirla en dos."
+            ]
+        );
     }
 
     /// Los signos sueltos, pegados como se escriben en cada idioma.
     #[test]
     fn punctuation() {
         let glue = |text: &str, lang: &str| {
-            glue_punctuation(text.split(' ').map(|w| (0, w.to_string())).collect(), lang).into_iter().map(|w| w.1).collect::<Vec<_>>().join(" ")
+            glue_punctuation(text.split(' ').map(|w| (0, w.to_string())).collect(), lang)
+                .into_iter()
+                .map(|w| w.1)
+                .collect::<Vec<_>>()
+                .join(" ")
         };
-        assert_eq!(glue("hola , ¿ qué tal ? bien ; ( más o menos ) .", "es-orig"), "hola, ¿qué tal? bien; (más o menos).");
-        assert_eq!(glue("bonjour ! « oui » , d'accord ?", "fr"), "bonjour\u{202F}! «\u{202F}oui\u{202F}», d'accord\u{202F}?");
+        assert_eq!(
+            glue("hola , ¿ qué tal ? bien ; ( más o menos ) .", "es-orig"),
+            "hola, ¿qué tal? bien; (más o menos)."
+        );
+        assert_eq!(
+            glue("bonjour ! « oui » , d'accord ?", "fr"),
+            "bonjour\u{202F}! «\u{202F}oui\u{202F}», d'accord\u{202F}?"
+        );
         assert_eq!(glue("ya está.", "es"), "ya está.");
         assert_eq!(glue(", empieza", "es"), ", empieza");
     }
@@ -2201,7 +2893,15 @@ mod tests {
         let keys: Vec<(&str, bool)> = tracks.iter().map(|t| (t.key.as_str(), t.auto)).collect();
         // Manuales (inglés antes que el resto), luego los generados en el
         // idioma original y la traducción al idioma del usuario.
-        assert_eq!(keys, [("en", false), ("de-DE", false), ("en-orig", true), ("es", true)]);
+        assert_eq!(
+            keys,
+            [
+                ("en", false),
+                ("de-DE", false),
+                ("en-orig", true),
+                ("es", true)
+            ]
+        );
         assert_eq!(tracks[0].ext, "srt");
         assert_eq!(tracks[1].ext, "vtt");
         assert_eq!(tracks[2].label, "Inglés (generados automáticamente)");
@@ -2215,12 +2915,30 @@ mod tests {
 
     #[test]
     fn ids() {
-        assert_eq!(youtube_id("https://youtu.be/jNQXAC9IVRw?t=3").as_deref(), Some("jNQXAC9IVRw"));
-        assert_eq!(youtube_id("https://www.youtube.com/watch?list=x&v=jNQXAC9IVRw").as_deref(), Some("jNQXAC9IVRw"));
-        assert_eq!(youtube_id("https://m.youtube.com/shorts/jNQXAC9IVRw").as_deref(), Some("jNQXAC9IVRw"));
-        assert_eq!(youtube_id("https://music.youtube.com/watch?v=jNQXAC9IVRw&feature=x").as_deref(), Some("jNQXAC9IVRw"));
-        assert_eq!(youtube_id("https://www.youtube.com/playlist?list=PL123"), None);
-        assert_eq!(normalize_url("youtu.be/jNQXAC9IVRw").as_deref(), Some("https://www.youtube.com/watch?v=jNQXAC9IVRw"));
+        assert_eq!(
+            youtube_id("https://youtu.be/jNQXAC9IVRw?t=3").as_deref(),
+            Some("jNQXAC9IVRw")
+        );
+        assert_eq!(
+            youtube_id("https://www.youtube.com/watch?list=x&v=jNQXAC9IVRw").as_deref(),
+            Some("jNQXAC9IVRw")
+        );
+        assert_eq!(
+            youtube_id("https://m.youtube.com/shorts/jNQXAC9IVRw").as_deref(),
+            Some("jNQXAC9IVRw")
+        );
+        assert_eq!(
+            youtube_id("https://music.youtube.com/watch?v=jNQXAC9IVRw&feature=x").as_deref(),
+            Some("jNQXAC9IVRw")
+        );
+        assert_eq!(
+            youtube_id("https://www.youtube.com/playlist?list=PL123"),
+            None
+        );
+        assert_eq!(
+            normalize_url("youtu.be/jNQXAC9IVRw").as_deref(),
+            Some("https://www.youtube.com/watch?v=jNQXAC9IVRw")
+        );
         assert_eq!(normalize_url("hola mundo"), None);
     }
 
@@ -2233,9 +2951,14 @@ mod tests {
         install_ytdlp().expect("instalar yt-dlp");
         let tools = detect_tools(&None);
         eprintln!("yt-dlp {:?} · QuickJS {:?}", tools.ytdlp_version, tools.qjs);
-        let (info, js) = fetch_info(&tools, "https://www.youtube.com/watch?v=h0IohoxBVXs").expect("info");
+        let (info, js) =
+            fetch_info(&tools, "https://www.youtube.com/watch?v=h0IohoxBVXs").expect("info");
         assert_eq!(js, Mode::Fast);
-        assert!(info.heights().iter().any(|h| h.0 >= 1080), "{:?}", info.heights());
+        assert!(
+            info.heights().iter().any(|h| h.0 >= 1080),
+            "{:?}",
+            info.heights()
+        );
     }
 
     /// Prueba real contra YouTube: `YTMPV_YTDLP=… cargo test -- --ignored`.
@@ -2252,8 +2975,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ytmpv-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for req in [
-            DownloadRequest::Video { max_height: Some(360), container: Container::Mp4, prefer_h264: false, subtitles: None, metadata: false },
-            DownloadRequest::Audio { format: AudioFormat::Original, quality: "0", metadata: false },
+            DownloadRequest::Video {
+                max_height: Some(360),
+                container: Container::Mp4,
+                prefer_h264: false,
+                subtitles: None,
+                metadata: false,
+            },
+            DownloadRequest::Audio {
+                format: AudioFormat::Original,
+                quality: "0",
+                metadata: false,
+            },
         ] {
             let (tx, rx) = std::sync::mpsc::channel();
             let progress = Arc::new(Mutex::new(0u32));
@@ -2262,15 +2995,24 @@ mod tests {
                 if matches!(ev, DlEvent::Progress { .. }) {
                     *p2.lock().unwrap() += 1;
                 }
-                if matches!(ev, DlEvent::Finished(_) | DlEvent::Failed(_) | DlEvent::Cancelled) {
+                if matches!(
+                    ev,
+                    DlEvent::Finished(_) | DlEvent::Failed(_) | DlEvent::Cancelled
+                ) {
                     let _ = tx.send(ev);
                 }
             })
             .expect("spawn");
-            match rx.recv_timeout(std::time::Duration::from_secs(120)).expect("timeout") {
+            match rx
+                .recv_timeout(std::time::Duration::from_secs(120))
+                .expect("timeout")
+            {
                 DlEvent::Finished(Some(path)) => {
                     assert!(path.is_file(), "{path:?}");
-                    eprintln!("{req:?} -> {path:?} ({} eventos de progreso)", progress.lock().unwrap());
+                    eprintln!(
+                        "{req:?} -> {path:?} ({} eventos de progreso)",
+                        progress.lock().unwrap()
+                    );
                 }
                 other => panic!("{req:?}: {other:?}"),
             }
@@ -2284,24 +3026,40 @@ mod tests {
     #[ignore = "descarga real"]
     fn subs_download() {
         let tools = detect_tools(&None);
-        let url = std::env::var("YTMPV_TEST_URL").unwrap_or("https://www.youtube.com/watch?v=jNQXAC9IVRw".into());
+        let url = std::env::var("YTMPV_TEST_URL")
+            .unwrap_or("https://www.youtube.com/watch?v=jNQXAC9IVRw".into());
         let dir = std::env::temp_dir().join(format!("ytmpv-subs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let req = DownloadRequest::Video { max_height: Some(1080), container: Container::Mp4, prefer_h264: false, subtitles: Some(("es".into(), true)), metadata: true };
+        let req = DownloadRequest::Video {
+            max_height: Some(1080),
+            container: Container::Mp4,
+            prefer_h264: false,
+            subtitles: Some(("es".into(), true)),
+            metadata: true,
+        };
         eprintln!("args: {:?}", download_args(&tools, &req));
         let (tx, rx) = std::sync::mpsc::channel();
         spawn_download(&tools, Mode::Fast, None, &req, &url, &dir, move |ev| {
             if !matches!(ev, DlEvent::Progress { .. }) {
                 eprintln!("evento: {ev:?}");
             }
-            if matches!(ev, DlEvent::Finished(_) | DlEvent::Failed(_) | DlEvent::Cancelled) {
+            if matches!(
+                ev,
+                DlEvent::Finished(_) | DlEvent::Failed(_) | DlEvent::Cancelled
+            ) {
                 let _ = tx.send(ev);
             }
         })
         .expect("spawn");
-        let ev = rx.recv_timeout(std::time::Duration::from_secs(600)).expect("timeout");
+        let ev = rx
+            .recv_timeout(std::time::Duration::from_secs(600))
+            .expect("timeout");
         for e in std::fs::read_dir(&dir).unwrap().flatten() {
-            eprintln!("fichero: {:?} ({} bytes)", e.file_name(), e.metadata().map(|m| m.len()).unwrap_or(0));
+            eprintln!(
+                "fichero: {:?} ({} bytes)",
+                e.file_name(),
+                e.metadata().map(|m| m.len()).unwrap_or(0)
+            );
         }
         let _ = std::fs::remove_dir_all(&dir);
         assert!(matches!(ev, DlEvent::Finished(Some(_))), "{ev:?}");
@@ -2309,6 +3067,9 @@ mod tests {
 
     #[test]
     fn errors() {
-        assert_eq!(clean_error("ERROR: [youtube] abcdefghijk: Video unavailable"), "Video unavailable");
+        assert_eq!(
+            clean_error("ERROR: [youtube] abcdefghijk: Video unavailable"),
+            "Video unavailable"
+        );
     }
 }

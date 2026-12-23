@@ -26,7 +26,10 @@ unsafe extern "C" fn get_proc_trampoline(_ctx: *mut c_void, name: *const c_char)
 }
 
 /// Ejecuta `f` con `get_proc_address` accesible para mpv.
-pub fn with_proc_address<R>(get_proc_address: &dyn Fn(&CStr) -> *const c_void, f: impl FnOnce() -> R) -> R {
+pub fn with_proc_address<R>(
+    get_proc_address: &dyn Fn(&CStr) -> *const c_void,
+    f: impl FnOnce() -> R,
+) -> R {
     let ptr: *const (dyn Fn(&CStr) -> *const c_void + '_) = get_proc_address;
     // SAFETY: el puntero sólo se usa mientras `f` se ejecuta y se retira al terminar.
     let ptr: *const ProcFn = unsafe { std::mem::transmute(ptr) };
@@ -65,23 +68,40 @@ impl VideoSurface {
     ) -> Result<Self, String> {
         let gl = unsafe { glow::Context::from_loader_function_cstr(|name| get_proc_address(name)) };
         // Sin aceleración gráfica (llvmpipe…) todo el dibujo va por el procesador.
-        let renderer = unsafe { glow::HasContext::get_parameter_string(&gl, glow::RENDERER) }.to_lowercase();
-        let software = ["llvmpipe", "softpipe", "swrast", "software"].iter().any(|k| renderer.contains(k));
+        let renderer =
+            unsafe { glow::HasContext::get_parameter_string(&gl, glow::RENDERER) }.to_lowercase();
+        let software = ["llvmpipe", "softpipe", "swrast", "software"]
+            .iter()
+            .any(|k| renderer.contains(k));
         SOFTWARE_GL.store(software, std::sync::atomic::Ordering::Relaxed);
         let v = gl.version();
-        let internal_format =
-            if v.is_embedded && v.major < 3 { glow::RGBA as i32 } else { glow::RGBA8 as i32 };
+        let internal_format = if v.is_embedded && v.major < 3 {
+            glow::RGBA as i32
+        } else {
+            glow::RGBA8 as i32
+        };
 
         let mut render = with_proc_address(get_proc_address, || unsafe {
             RenderContext::new_opengl(mpv, get_proc_trampoline, display)
         })?;
         render.set_update_callback(on_frame);
-        Ok(Self { gl, render, target: None, internal_format, new_frame: false })
+        Ok(Self {
+            gl,
+            render,
+            target: None,
+            internal_format,
+            new_frame: false,
+        })
     }
 
     /// Dibuja el fotograma de mpv si hace falta. Devuelve una imagen nueva cuando
     /// la textura se ha recreado (p. ej. al cambiar el tamaño del área de vídeo).
-    pub fn draw(&mut self, width: u32, height: u32, get_proc_address: &dyn Fn(&CStr) -> *const c_void) -> Option<slint::Image> {
+    pub fn draw(
+        &mut self,
+        width: u32,
+        height: u32,
+        get_proc_address: &dyn Fn(&CStr) -> *const c_void,
+    ) -> Option<slint::Image> {
         let flags = self.render.update();
         // Sin sitio donde verlo (en otra página): los fotogramas que mpv dé
         // igualmente (al quitar o poner su pista) se dibujan en la textura de
@@ -92,7 +112,10 @@ impl VideoSurface {
             _ => return None,
         };
         let mut image = None;
-        let resized = self.target.as_ref().is_none_or(|t| t.width != width || t.height != height);
+        let resized = self
+            .target
+            .as_ref()
+            .is_none_or(|t| t.width != width || t.height != height);
         if resized {
             match unsafe { self.create_target(width, height) } {
                 Ok(target) => {
@@ -179,10 +202,26 @@ impl VideoSurface {
 
         let texture = gl.create_texture()?;
         gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_MIN_FILTER,
+            glow::LINEAR as i32,
+        );
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_MAG_FILTER,
+            glow::LINEAR as i32,
+        );
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_WRAP_S,
+            glow::CLAMP_TO_EDGE as i32,
+        );
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_WRAP_T,
+            glow::CLAMP_TO_EDGE as i32,
+        );
         gl.tex_image_2d(
             glow::TEXTURE_2D,
             0,
@@ -197,13 +236,22 @@ impl VideoSurface {
 
         let fbo = gl.create_framebuffer()?;
         gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
-        gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(texture), 0);
+        gl.framebuffer_texture_2d(
+            glow::FRAMEBUFFER,
+            glow::COLOR_ATTACHMENT0,
+            glow::TEXTURE_2D,
+            Some(texture),
+            0,
+        );
         let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
         // Fondo negro hasta que llegue el primer fotograma.
         gl.clear_color(0.0, 0.0, 0.0, 1.0);
         gl.clear(glow::COLOR_BUFFER_BIT);
 
-        gl.bind_texture(glow::TEXTURE_2D, NonZeroU32::new(prev_tex as u32).map(glow::NativeTexture));
+        gl.bind_texture(
+            glow::TEXTURE_2D,
+            NonZeroU32::new(prev_tex as u32).map(glow::NativeTexture),
+        );
         gl.bind_framebuffer(glow::FRAMEBUFFER, fbo_from(prev_fbo));
 
         if status != glow::FRAMEBUFFER_COMPLETE {
@@ -211,7 +259,12 @@ impl VideoSurface {
             gl.delete_texture(texture);
             return Err(format!("FBO incompleto (0x{status:x})"));
         }
-        Ok(Target { texture, fbo, width, height })
+        Ok(Target {
+            texture,
+            fbo,
+            width,
+            height,
+        })
     }
 
     unsafe fn delete_target(&self, t: Target) {
@@ -229,7 +282,13 @@ impl Drop for VideoSurface {
 }
 
 unsafe fn reset_gl_defaults(gl: &glow::Context) {
-    for cap in [glow::BLEND, glow::SCISSOR_TEST, glow::STENCIL_TEST, glow::CULL_FACE, glow::DEPTH_TEST] {
+    for cap in [
+        glow::BLEND,
+        glow::SCISSOR_TEST,
+        glow::STENCIL_TEST,
+        glow::CULL_FACE,
+        glow::DEPTH_TEST,
+    ] {
         gl.disable(cap);
     }
     gl.color_mask(true, true, true, true);

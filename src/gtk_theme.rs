@@ -26,19 +26,37 @@ pub struct Rgba {
 impl std::fmt::Debug for Rgba {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let c = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        write!(f, "#{:02x}{:02x}{:02x}{:02x}", c(self.r), c(self.g), c(self.b), c(self.a))
+        write!(
+            f,
+            "#{:02x}{:02x}{:02x}{:02x}",
+            c(self.r),
+            c(self.g),
+            c(self.b),
+            c(self.a)
+        )
     }
 }
 
 impl Rgba {
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
-        Self { r: r as f64 / 255.0, g: g as f64 / 255.0, b: b as f64 / 255.0, a: 1.0 }
+        Self {
+            r: r as f64 / 255.0,
+            g: g as f64 / 255.0,
+            b: b as f64 / 255.0,
+            a: 1.0,
+        }
     }
     pub fn with_alpha(self, a: f64) -> Self {
         Self { a, ..self }
     }
     pub fn luminance(&self) -> f64 {
-        let lin = |c: f64| if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+        let lin = |c: f64| {
+            if c <= 0.03928 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
         0.2126 * lin(self.r) + 0.7152 * lin(self.g) + 0.0722 * lin(self.b)
     }
     pub fn contrast(&self, other: &Rgba) -> f64 {
@@ -83,7 +101,11 @@ fn rgb_to_hls(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
         return (0.0, l, 0.0);
     }
     let d = max - min;
-    let s = if l <= 0.5 { d / (max + min) } else { d / (2.0 - max - min) };
+    let s = if l <= 0.5 {
+        d / (max + min)
+    } else {
+        d / (2.0 - max - min)
+    };
     let h = if r == max {
         (g - b) / d
     } else if g == max {
@@ -98,7 +120,11 @@ fn hls_to_rgb(h: f64, l: f64, s: f64) -> (f64, f64, f64) {
     if s == 0.0 {
         return (l, l, l);
     }
-    let m2 = if l <= 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let m2 = if l <= 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
     let m1 = 2.0 * l - m2;
     let v = |mut hue: f64| {
         hue = hue.rem_euclid(360.0);
@@ -154,7 +180,9 @@ struct DesktopPrefs {
 }
 
 fn desktop() -> String {
-    std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_lowercase()
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_lowercase()
 }
 
 fn non_empty(s: String) -> Option<String> {
@@ -163,8 +191,16 @@ fn non_empty(s: String) -> Option<String> {
 }
 
 fn run(cmd: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(cmd).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).to_string()).and_then(non_empty)
+    let out = Command::new(cmd)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).to_string())
+        .and_then(non_empty)
 }
 
 fn gsettings(schema: &str, key: &str) -> Option<String> {
@@ -178,7 +214,9 @@ fn xfconf(prop: &str) -> Option<String> {
 
 fn settings_ini(key: &str) -> Option<String> {
     for v in ["gtk-4.0", "gtk-3.0"] {
-        let Ok(text) = std::fs::read_to_string(config_home().join(v).join("settings.ini")) else { continue };
+        let Ok(text) = std::fs::read_to_string(config_home().join(v).join("settings.ini")) else {
+            continue;
+        };
         for line in text.lines() {
             if let Some((k, val)) = line.split_once('=') {
                 if k.trim() == key {
@@ -214,10 +252,18 @@ fn read_prefs() -> DesktopPrefs {
         p.icon_theme = settings_ini("gtk-icon-theme-name");
         p.font = settings_ini("gtk-font-name");
     }
-    p.theme = p.theme.or_else(|| gsettings(gnome, "gtk-theme")).or_else(|| settings_ini("gtk-theme-name"));
-    p.icon_theme =
-        p.icon_theme.or_else(|| gsettings(gnome, "icon-theme")).or_else(|| settings_ini("gtk-icon-theme-name"));
-    p.font = p.font.or_else(|| gsettings(gnome, "font-name")).or_else(|| settings_ini("gtk-font-name"));
+    p.theme = p
+        .theme
+        .or_else(|| gsettings(gnome, "gtk-theme"))
+        .or_else(|| settings_ini("gtk-theme-name"));
+    p.icon_theme = p
+        .icon_theme
+        .or_else(|| gsettings(gnome, "icon-theme"))
+        .or_else(|| settings_ini("gtk-icon-theme-name"));
+    p.font = p
+        .font
+        .or_else(|| gsettings(gnome, "font-name"))
+        .or_else(|| settings_ini("gtk-font-name"));
 
     let portal = portal::Settings::connect();
     p.prefer_dark = portal
@@ -228,8 +274,14 @@ fn read_prefs() -> DesktopPrefs {
             2 => Some(false),
             _ => None,
         })
-        .or_else(|| gsettings(gnome, "color-scheme").map(|v| v == "prefer-dark").filter(|d| *d))
-        .or_else(|| settings_ini("gtk-application-prefer-dark-theme").map(|v| v == "1" || v == "true"));
+        .or_else(|| {
+            gsettings(gnome, "color-scheme")
+                .map(|v| v == "prefer-dark")
+                .filter(|d| *d)
+        })
+        .or_else(|| {
+            settings_ini("gtk-application-prefer-dark-theme").map(|v| v == "1" || v == "true")
+        });
     p.accent = portal
         .as_ref()
         .and_then(|s| s.accent_color())
@@ -256,21 +308,46 @@ fn adwaita_accent(name: &str) -> Option<Rgba> {
 /// "Inter Semi-Bold 10" -> ("Inter", 10.0)
 pub fn parse_font(desc: &str) -> (Option<String>, Option<f64>) {
     let mut words: Vec<&str> = desc.split_whitespace().collect();
-    let size = words.last().and_then(|w| w.trim_end_matches("px").parse::<f64>().ok());
+    let size = words
+        .last()
+        .and_then(|w| w.trim_end_matches("px").parse::<f64>().ok());
     if size.is_some() {
         words.pop();
     }
     const STYLE: &[&str] = &[
-        "bold", "italic", "oblique", "light", "medium", "regular", "thin", "book", "heavy", "black", "semi-bold",
-        "semibold", "demi-bold", "extra-bold", "ultra-bold", "extra-light", "ultra-light", "condensed", "normal",
+        "bold",
+        "italic",
+        "oblique",
+        "light",
+        "medium",
+        "regular",
+        "thin",
+        "book",
+        "heavy",
+        "black",
+        "semi-bold",
+        "semibold",
+        "demi-bold",
+        "extra-bold",
+        "ultra-bold",
+        "extra-light",
+        "ultra-light",
+        "condensed",
+        "normal",
         "semi-light",
     ];
-    while words.last().is_some_and(|w| STYLE.contains(&w.to_lowercase().as_str())) {
+    while words
+        .last()
+        .is_some_and(|w| STYLE.contains(&w.to_lowercase().as_str()))
+    {
         words.pop();
     }
     let family = words.join(" ");
     let family = family.split(',').next().unwrap_or("").trim().to_string();
-    ((!family.is_empty()).then_some(family), size.filter(|s| *s > 3.0 && *s < 72.0))
+    (
+        (!family.is_empty()).then_some(family),
+        size.filter(|s| *s > 3.0 && *s < 72.0),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -280,7 +357,11 @@ pub fn parse_font(desc: &str) -> (Option<String>, Option<f64>) {
 fn data_dirs() -> Vec<PathBuf> {
     let mut v = vec![data_home()];
     let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
-    let sys = if sys.is_empty() { "/usr/local/share:/usr/share".to_string() } else { sys };
+    let sys = if sys.is_empty() {
+        "/usr/local/share:/usr/share".to_string()
+    } else {
+        sys
+    };
     v.extend(sys.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
     v
 }
@@ -318,11 +399,18 @@ fn strip_comments(s: &str) -> String {
     out
 }
 
-fn collect_defines(path: &Path, depth: u32, defs: &mut HashMap<String, String>, seen: &mut HashSet<PathBuf>) {
+fn collect_defines(
+    path: &Path,
+    depth: u32,
+    defs: &mut HashMap<String, String>,
+    seen: &mut HashSet<PathBuf>,
+) {
     if depth > 6 || !seen.insert(path.to_path_buf()) {
         return;
     }
-    let Ok(text) = std::fs::read_to_string(path) else { return };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
     let text = strip_comments(&text);
     let dir = path.parent().unwrap_or(Path::new("/"));
     for stmt in text.split(';') {
@@ -339,13 +427,20 @@ fn collect_defines(path: &Path, depth: u32, defs: &mut HashMap<String, String>, 
             }
         } else if let Some(rest) = stmt.strip_prefix("@import") {
             let rest = rest.trim();
-            let inner = rest.strip_prefix("url(").and_then(|r| r.strip_suffix(')')).unwrap_or(rest);
+            let inner = rest
+                .strip_prefix("url(")
+                .and_then(|r| r.strip_suffix(')'))
+                .unwrap_or(rest);
             let file = inner.trim().trim_matches(|c| c == '"' || c == '\'');
             if file.starts_with("resource:") {
                 continue;
             }
             let file = file.strip_prefix("file://").unwrap_or(file);
-            let p = if Path::new(file).is_absolute() { PathBuf::from(file) } else { dir.join(file) };
+            let p = if Path::new(file).is_absolute() {
+                PathBuf::from(file)
+            } else {
+                dir.join(file)
+            };
             collect_defines(&p, depth + 1, defs, seen);
         }
     }
@@ -396,7 +491,12 @@ impl<'a> ColorParser<'a> {
             }
         };
         match (fname.as_str(), args.len()) {
-            ("rgb", 3) => Some(Rgba { r: channel(&args[0])?, g: channel(&args[1])?, b: channel(&args[2])?, a: 1.0 }),
+            ("rgb", 3) => Some(Rgba {
+                r: channel(&args[0])?,
+                g: channel(&args[1])?,
+                b: channel(&args[2])?,
+                a: 1.0,
+            }),
             ("rgba", 4) => Some(Rgba {
                 r: channel(&args[0])?,
                 g: channel(&args[1])?,
@@ -449,7 +549,10 @@ fn parse_hex(h: &str) -> Option<Rgba> {
     let d = |s: &str| u8::from_str_radix(s, 16).ok();
     let (r, g, b, a) = match h.len() {
         3 | 4 => {
-            let c: Vec<u8> = h.chars().map(|c| d(&format!("{c}{c}"))).collect::<Option<_>>()?;
+            let c: Vec<u8> = h
+                .chars()
+                .map(|c| d(&format!("{c}{c}")))
+                .collect::<Option<_>>()?;
             (c[0], c[1], c[2], c.get(3).copied().unwrap_or(255))
         }
         6 => (d(&h[0..2])?, d(&h[2..4])?, d(&h[4..6])?, 255),
@@ -482,9 +585,19 @@ fn named_color(n: &str) -> Option<Rgba> {
 fn adwaita(dark: bool, accent: Option<Rgba>) -> ThemeData {
     let accent_bg = accent.unwrap_or(Rgba::rgb(0x35, 0x84, 0xe4));
     let (wbg, wfg, vbg, hbg) = if dark {
-        (Rgba::rgb(0x22, 0x22, 0x26), Rgba::rgb(255, 255, 255), Rgba::rgb(0x1d, 0x1d, 0x20), Rgba::rgb(0x2e, 0x2e, 0x32))
+        (
+            Rgba::rgb(0x22, 0x22, 0x26),
+            Rgba::rgb(255, 255, 255),
+            Rgba::rgb(0x1d, 0x1d, 0x20),
+            Rgba::rgb(0x2e, 0x2e, 0x32),
+        )
     } else {
-        (Rgba::rgb(0xfa, 0xfa, 0xfb), Rgba::rgb(0x32, 0x32, 0x37), Rgba::rgb(255, 255, 255), Rgba::rgb(255, 255, 255))
+        (
+            Rgba::rgb(0xfa, 0xfa, 0xfb),
+            Rgba::rgb(0x32, 0x32, 0x37),
+            Rgba::rgb(255, 255, 255),
+            Rgba::rgb(255, 255, 255),
+        )
     };
     ThemeData {
         theme_name: "Adwaita".into(),
@@ -496,10 +609,26 @@ fn adwaita(dark: bool, accent: Option<Rgba>) -> ThemeData {
         accent_bg,
         accent_fg: Rgba::rgb(255, 255, 255),
         accent: readable_accent(accent_bg, wbg),
-        border: if dark { Rgba::rgb(255, 255, 255).with_alpha(0.15) } else { Rgba::rgb(0, 0, 6).with_alpha(0.15) },
-        error: if dark { Rgba::rgb(0xff, 0x93, 0x8c) } else { Rgba::rgb(0xc3, 0x00, 0x00) },
-        warning: if dark { Rgba::rgb(0xff, 0xc2, 0x52) } else { Rgba::rgb(0x90, 0x5c, 0x00) },
-        success: if dark { Rgba::rgb(0x78, 0xe9, 0xab) } else { Rgba::rgb(0x00, 0x7c, 0x3d) },
+        border: if dark {
+            Rgba::rgb(255, 255, 255).with_alpha(0.15)
+        } else {
+            Rgba::rgb(0, 0, 6).with_alpha(0.15)
+        },
+        error: if dark {
+            Rgba::rgb(0xff, 0x93, 0x8c)
+        } else {
+            Rgba::rgb(0xc3, 0x00, 0x00)
+        },
+        warning: if dark {
+            Rgba::rgb(0xff, 0xc2, 0x52)
+        } else {
+            Rgba::rgb(0x90, 0x5c, 0x00)
+        },
+        success: if dark {
+            Rgba::rgb(0x78, 0xe9, 0xab)
+        } else {
+            Rgba::rgb(0x00, 0x7c, 0x3d)
+        },
         font_family: None,
         font_size_pt: None,
         icon_theme: None,
@@ -514,7 +643,11 @@ fn readable_accent(accent: Rgba, bg: Rgba) -> Rgba {
         if c.contrast(&bg) >= 3.2 {
             break;
         }
-        c = if dark_bg { c.mix(Rgba::rgb(255, 255, 255), 0.15) } else { c.mix(Rgba::rgb(0, 0, 0), 0.15) };
+        c = if dark_bg {
+            c.mix(Rgba::rgb(255, 255, 255), 0.15)
+        } else {
+            c.mix(Rgba::rgb(0, 0, 0), 0.15)
+        };
     }
     c
 }
@@ -525,15 +658,28 @@ pub fn load() -> ThemeData {
     let (theme_name, forced_dark) = match &env_theme {
         Some(t) => {
             let (n, variant) = t.split_once(':').unwrap_or((t.as_str(), ""));
-            (n.to_string(), variant.eq_ignore_ascii_case("dark").then_some(true))
+            (
+                n.to_string(),
+                variant.eq_ignore_ascii_case("dark").then_some(true),
+            )
         }
-        None => (prefs.theme.clone().unwrap_or_else(|| "Adwaita".into()), None),
+        None => (
+            prefs.theme.clone().unwrap_or_else(|| "Adwaita".into()),
+            None,
+        ),
     };
     let name_dark = theme_name.to_lowercase().contains("dark");
     let want_dark = forced_dark.or(prefs.prefer_dark).unwrap_or(name_dark);
 
-    let builtin = matches!(theme_name.as_str(), "Adwaita" | "Adwaita-dark" | "Default" | "HighContrast");
-    let css = if builtin { None } else { theme_css(&theme_name, want_dark) };
+    let builtin = matches!(
+        theme_name.as_str(),
+        "Adwaita" | "Adwaita-dark" | "Default" | "HighContrast"
+    );
+    let css = if builtin {
+        None
+    } else {
+        theme_css(&theme_name, want_dark)
+    };
 
     let mut data = match css {
         Some(path) => {
@@ -559,21 +705,44 @@ pub fn load() -> ThemeData {
     data
 }
 
-fn from_defines(name: &str, defs: &HashMap<String, String>, want_dark: bool, sys_accent: Option<Rgba>) -> Option<ThemeData> {
-    let mut p = ColorParser { defs, resolving: HashSet::new() };
+fn from_defines(
+    name: &str,
+    defs: &HashMap<String, String>,
+    want_dark: bool,
+    sys_accent: Option<Rgba>,
+) -> Option<ThemeData> {
+    let mut p = ColorParser {
+        defs,
+        resolving: HashSet::new(),
+    };
     let mut look = |names: &[&str]| names.iter().find_map(|n| p.named(n));
 
     let window_bg = look(&["window_bg_color", "theme_bg_color", "bg_color"])?;
     let window_fg = look(&["window_fg_color", "theme_fg_color", "fg_color"])?;
-    let window_bg = window_bg.over(if want_dark { Rgba::rgb(0, 0, 0) } else { Rgba::rgb(255, 255, 255) });
+    let window_bg = window_bg.over(if want_dark {
+        Rgba::rgb(0, 0, 0)
+    } else {
+        Rgba::rgb(255, 255, 255)
+    });
     let dark = window_bg.luminance() < 0.4;
     let base = adwaita(dark, sys_accent);
 
-    let view_bg = look(&["view_bg_color", "theme_base_color", "base_color"]).unwrap_or(window_bg).over(window_bg);
-    let accent_bg = look(&["accent_bg_color", "theme_selected_bg_color", "selected_bg_color"])
-        .map(|c| c.over(window_bg))
-        .unwrap_or(base.accent_bg);
-    let accent_fg = look(&["accent_fg_color", "theme_selected_fg_color", "selected_fg_color"]).unwrap_or(base.accent_fg);
+    let view_bg = look(&["view_bg_color", "theme_base_color", "base_color"])
+        .unwrap_or(window_bg)
+        .over(window_bg);
+    let accent_bg = look(&[
+        "accent_bg_color",
+        "theme_selected_bg_color",
+        "selected_bg_color",
+    ])
+    .map(|c| c.over(window_bg))
+    .unwrap_or(base.accent_bg);
+    let accent_fg = look(&[
+        "accent_fg_color",
+        "theme_selected_fg_color",
+        "selected_fg_color",
+    ])
+    .unwrap_or(base.accent_fg);
     let accent = look(&["accent_color"]).unwrap_or(accent_bg);
     let headerbar_bg = look(&["headerbar_bg_color"])
         .map(|c| c.over(window_bg))
@@ -611,7 +780,11 @@ fn icon_theme_dirs(theme: &str) -> Vec<PathBuf> {
     let home = home();
     let mut bases = vec![data_dirs()[0].join("icons"), home.join(".icons")];
     bases.extend(data_dirs().into_iter().skip(1).map(|d| d.join("icons")));
-    bases.into_iter().map(|b| b.join(theme)).filter(|d| d.is_dir()).collect()
+    bases
+        .into_iter()
+        .map(|b| b.join(theme))
+        .filter(|d| d.is_dir())
+        .collect()
 }
 
 fn inherits(theme: &str) -> Vec<String> {
@@ -619,7 +792,11 @@ fn inherits(theme: &str) -> Vec<String> {
         if let Ok(text) = std::fs::read_to_string(dir.join("index.theme")) {
             for line in text.lines() {
                 if let Some(v) = line.strip_prefix("Inherits=") {
-                    return v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                    return v
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
                 }
             }
         }
@@ -627,11 +804,18 @@ fn inherits(theme: &str) -> Vec<String> {
     Vec::new()
 }
 
-fn walk(dir: &Path, depth: u32, wanted: &HashSet<String>, found: &mut HashMap<String, (i32, PathBuf)>) {
+fn walk(
+    dir: &Path,
+    depth: u32,
+    wanted: &HashSet<String>,
+    found: &mut HashMap<String, (i32, PathBuf)>,
+) {
     if depth > 4 {
         return;
     }
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     for entry in rd.flatten() {
         let path = entry.path();
         let name = entry.file_name();
@@ -653,10 +837,15 @@ fn walk(dir: &Path, depth: u32, wanted: &HashSet<String>, found: &mut HashMap<St
                     found.insert(stem.to_string(), (score, path));
                 }
             }
-        } else if !name.contains('.') && entry.file_type().map(|t| t.is_dir() || t.is_symlink()).unwrap_or(false)
-            && path.is_dir() {
-                walk(&path, depth + 1, wanted, found);
-            }
+        } else if !name.contains('.')
+            && entry
+                .file_type()
+                .map(|t| t.is_dir() || t.is_symlink())
+                .unwrap_or(false)
+            && path.is_dir()
+        {
+            walk(&path, depth + 1, wanted, found);
+        }
     }
 }
 
@@ -697,7 +886,10 @@ pub fn find_icons(theme: Option<&str>, names: &[&str]) -> HashMap<String, PathBu
 
 fn spawn_monitor(cmd: &str, args: &[&str], on_change: std::sync::Arc<dyn Fn() + Send + Sync>) {
     let mut c = Command::new(cmd);
-    c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    c.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
     unsafe {
         c.pre_exec(|| {
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
@@ -705,7 +897,9 @@ fn spawn_monitor(cmd: &str, args: &[&str], on_change: std::sync::Arc<dyn Fn() + 
         });
     }
     let Ok(mut child) = c.spawn() else { return };
-    let Some(out) = child.stdout.take() else { return };
+    let Some(out) = child.stdout.take() else {
+        return;
+    };
     std::thread::spawn(move || {
         for _ in BufReader::new(out).lines().map_while(Result::ok) {
             on_change();
@@ -742,7 +936,10 @@ mod tests {
     #[test]
     fn fonts() {
         assert_eq!(parse_font("Inter 10"), (Some("Inter".into()), Some(10.0)));
-        assert_eq!(parse_font("Cantarell Bold 11.5"), (Some("Cantarell".into()), Some(11.5)));
+        assert_eq!(
+            parse_font("Cantarell Bold 11.5"),
+            (Some("Cantarell".into()), Some(11.5))
+        );
         assert_eq!(parse_font("Noto Sans"), (Some("Noto Sans".into()), None));
     }
 
@@ -754,7 +951,10 @@ mod tests {
         defs.insert("b".to_string(), "rgba(12, 14, 21, 0.8)".to_string());
         defs.insert("s".to_string(), "alpha(black, 0.35)".to_string());
         defs.insert("m".to_string(), "mix(@bg, white, 0.5)".to_string());
-        let mut p = ColorParser { defs: &defs, resolving: HashSet::new() };
+        let mut p = ColorParser {
+            defs: &defs,
+            resolving: HashSet::new(),
+        };
         assert_eq!(p.named("bg"), Some(Rgba::rgb(0x1a, 0x1e, 0x21)));
         assert!(p.named("wm").unwrap().luminance() > p.named("bg").unwrap().luminance());
         assert!((p.named("b").unwrap().a - 0.8).abs() < 1e-9);

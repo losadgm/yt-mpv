@@ -65,7 +65,10 @@ fn fold(s: &str) -> String {
 }
 
 fn set_saved_date(date: SystemTime) {
-    let _ = std::fs::File::options().append(true).open(saved_path()).and_then(|f| f.set_modified(date));
+    let _ = std::fs::File::options()
+        .append(true)
+        .open(saved_path())
+        .and_then(|f| f.set_modified(date));
 }
 
 /// Al entrar con otra cuenta: la lista guardada era de la anterior.
@@ -120,7 +123,8 @@ impl State {
         if !youtube::code_session() {
             return;
         }
-        let same = file_age(&saved_path()).is_some() && self.side.all.borrow()[..self.side.account.get()] == channels[..];
+        let same = file_age(&saved_path()).is_some()
+            && self.side.all.borrow()[..self.side.account.get()] == channels[..];
         if same {
             set_saved_date(SystemTime::now());
             return;
@@ -152,7 +156,12 @@ impl State {
             all.truncate(self.side.account.get());
             let follows: Vec<SubChannel> = (self.config.borrow().subscriptions.iter())
                 .filter(|f| !all.iter().any(|c| c.id == f.id))
-                .map(|f| SubChannel { id: f.id.clone(), name: f.name.clone(), avatar: f.avatar.clone(), fresh: false })
+                .map(|f| SubChannel {
+                    id: f.id.clone(),
+                    name: f.name.clone(),
+                    avatar: f.avatar.clone(),
+                    fresh: false,
+                })
                 .collect();
             all.extend(follows);
             self.app().set_side_show_channels(!all.is_empty());
@@ -173,8 +182,14 @@ impl State {
         {
             let filter = side.filter.borrow();
             let all = side.all.borrow();
-            let shown: Vec<usize> = (0..all.len()).filter(|&i| fold(&all[i].name).contains(filter.as_str())).collect();
-            let rows = shown.iter().map(|&i| SideChannel { name: all[i].name.as_str().into(), avatar: Default::default(), fresh: all[i].fresh });
+            let shown: Vec<usize> = (0..all.len())
+                .filter(|&i| fold(&all[i].name).contains(filter.as_str()))
+                .collect();
+            let rows = shown.iter().map(|&i| SideChannel {
+                name: all[i].name.as_str().into(),
+                avatar: Default::default(),
+                fresh: all[i].fresh,
+            });
             side.model.set_vec(rows.collect::<Vec<_>>());
             *side.shown.borrow_mut() = shown;
         }
@@ -233,7 +248,9 @@ impl State {
     /// Abre el canal; deja de marcarse como con vídeos nuevos.
     pub fn side_channel_selected(self: &Rc<Self>, row: i32) {
         let row = row.max(0) as usize;
-        let Some(&i) = self.side.shown.borrow().get(row) else { return };
+        let Some(&i) = self.side.shown.borrow().get(row) else {
+            return;
+        };
         let (id, was_fresh) = {
             let c = &mut self.side.all.borrow_mut()[i];
             (c.id.clone(), std::mem::take(&mut c.fresh))

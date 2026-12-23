@@ -77,7 +77,14 @@ pub struct SubStyle {
 
 impl Default for SubStyle {
     fn default() -> Self {
-        Self { scale: 1.0, color: "#FFFFFF".into(), outline: true, background: false, background_opacity: 0.6, position: 100 }
+        Self {
+            scale: 1.0,
+            color: "#FFFFFF".into(),
+            outline: true,
+            background: false,
+            background_opacity: 0.6,
+            position: 100,
+        }
     }
 }
 
@@ -141,14 +148,20 @@ impl Config {
     }
 
     pub fn download_dir(&self) -> PathBuf {
-        self.download_dir.clone().filter(|d| d.is_dir()).unwrap_or_else(default_download_dir)
+        self.download_dir
+            .clone()
+            .filter(|d| d.is_dir())
+            .unwrap_or_else(default_download_dir)
     }
 
     /// Carpetas en las que buscar lo descargado: la actual, la de por defecto
     /// y las que se usaron antes.
     pub fn library_dirs(&self) -> Vec<PathBuf> {
         let mut dirs = vec![self.download_dir()];
-        for d in [default_download_dir()].into_iter().chain(self.library_dirs.iter().cloned()) {
+        for d in [default_download_dir()]
+            .into_iter()
+            .chain(self.library_dirs.iter().cloned())
+        {
             if !dirs.contains(&d) && d.is_dir() {
                 dirs.push(d);
             }
@@ -163,7 +176,10 @@ pub fn default_download_dir() -> PathBuf {
     if let Ok(text) = std::fs::read_to_string(util::config_home().join("user-dirs.dirs")) {
         for line in text.lines() {
             if let Some(v) = line.strip_prefix("XDG_DOWNLOAD_DIR=") {
-                let v = v.trim().trim_matches('"').replace("$HOME", &home.to_string_lossy());
+                let v = v
+                    .trim()
+                    .trim_matches('"')
+                    .replace("$HOME", &home.to_string_lossy());
                 let p = PathBuf::from(v);
                 if p.is_dir() {
                     return p;

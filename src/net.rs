@@ -53,7 +53,13 @@ pub fn went_offline() {
 }
 
 fn reachable() -> bool {
-    let Some(addr) = ("www.youtube.com", 443).to_socket_addrs().ok().and_then(|mut a| a.next()) else { return false };
+    let Some(addr) = ("www.youtube.com", 443)
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut a| a.next())
+    else {
+        return false;
+    };
     TcpStream::connect_timeout(&addr, Duration::from_secs(4)).is_ok()
 }
 
@@ -87,6 +93,11 @@ pub fn ipv6_failed() -> bool {
 }
 
 fn reachable_v6() -> bool {
-    let Ok(addrs) = ("www.youtube.com", 443).to_socket_addrs() else { return false };
-    addrs.filter(|a| a.is_ipv6()).take(1).any(|a| TcpStream::connect_timeout(&a, Duration::from_secs(3)).is_ok())
+    let Ok(addrs) = ("www.youtube.com", 443).to_socket_addrs() else {
+        return false;
+    };
+    addrs
+        .filter(|a| a.is_ipv6())
+        .take(1)
+        .any(|a| TcpStream::connect_timeout(&a, Duration::from_secs(3)).is_ok())
 }

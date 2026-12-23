@@ -8,14 +8,14 @@ mod config;
 mod gtk_theme;
 mod library;
 mod mpv;
-mod stream;
 mod nav;
 mod net;
 mod portal;
 mod potoken;
-mod sidebar;
 mod preview;
 mod progress;
+mod sidebar;
+mod stream;
 mod thumbs;
 mod util;
 mod video;
@@ -35,7 +35,9 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use config::Config;
 use nav::Route;
-use ytdlp::{AudioFormat, Container, DlEvent, DownloadRequest, Mode, StreamKind, SubTrack, Tools, VideoInfo};
+use ytdlp::{
+    AudioFormat, Container, DlEvent, DownloadRequest, Mode, StreamKind, SubTrack, Tools, VideoInfo,
+};
 
 slint::include_modules!();
 
@@ -99,7 +101,17 @@ fn playback_format(height: i32, live: bool, light: bool) -> (&'static str, Strin
         (0, false) => "bv*[vcodec!^=av01]+ba/bv*+ba/b",
         _ => "bv*+ba/b",
     };
-    (format, format!("res:{}", if height > 0 { height as u32 } else { ytdlp::auto_height(light) }))
+    (
+        format,
+        format!(
+            "res:{}",
+            if height > 0 {
+                height as u32
+            } else {
+                ytdlp::auto_height(light)
+            }
+        ),
+    )
 }
 
 /// Opciones de mpv del modo ligero: el dibujo sencillo del perfil «fast» de
@@ -156,7 +168,14 @@ const DROP_CHECK: Duration = Duration::from_secs(5);
 const SLOW_TTL: u64 = 7 * 24 * 3600;
 const MIN_HEIGHT: f32 = 400.0;
 
-const SPEEDS: [(&str, f64); 6] = [("0,5×", 0.5), ("0,75×", 0.75), ("1×", 1.0), ("1,25×", 1.25), ("1,5×", 1.5), ("2×", 2.0)];
+const SPEEDS: [(&str, f64); 6] = [
+    ("0,5×", 0.5),
+    ("0,75×", 0.75),
+    ("1×", 1.0),
+    ("1,25×", 1.25),
+    ("1,5×", 1.5),
+    ("2×", 2.0),
+];
 
 // Identificadores de propiedades observadas de mpv.
 const P_PAUSE: u64 = 1;
@@ -308,7 +327,10 @@ fn on_ui(f: impl FnOnce(&Rc<State>) + Send + 'static) {
 }
 
 /// Ejecuta `work` en otro hilo y entrega el resultado en el de la interfaz.
-fn background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&Rc<State>, T) + Send + 'static) {
+fn background<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    done: impl FnOnce(&Rc<State>, T) + Send + 'static,
+) {
     std::thread::spawn(move || {
         let result = work();
         on_ui(move |st| done(st, result));
@@ -324,7 +346,14 @@ fn strings(v: impl IntoIterator<Item = impl Into<SharedString>>) -> ModelRc<Shar
 }
 
 fn strings_tabs(v: &[&str]) -> ModelRc<TabItem> {
-    model(v.iter().map(|t| TabItem { title: (*t).into(), badge: "".into() }).collect())
+    model(
+        v.iter()
+            .map(|t| TabItem {
+                title: (*t).into(),
+                badge: "".into(),
+            })
+            .collect(),
+    )
 }
 
 /// Una carpeta por proceso: así una instancia no borra los subtítulos que
@@ -340,12 +369,22 @@ fn subs_cache_root() -> PathBuf {
 /// Borra de `root`, que tiene una carpeta por proceso, las de instancias que
 /// ya no se están ejecutando (y archivos sueltos de versiones anteriores).
 fn clean_stale(root: &Path) {
-    let Ok(entries) = std::fs::read_dir(root) else { return };
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
     for e in entries.flatten() {
         let path = e.path();
-        let alive = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()).is_some_and(|pid| Path::new(&format!("/proc/{pid}")).exists());
+        let alive = e
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse::<u32>().ok())
+            .is_some_and(|pid| Path::new(&format!("/proc/{pid}")).exists());
         if !alive {
-            let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+            let _ = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
         }
     }
 }
@@ -353,9 +392,16 @@ fn clean_stale(root: &Path) {
 /// Parte de un nombre de archivo que viene de la web (idioma, extensión, id):
 /// sólo caracteres seguros y sin «..».
 fn safe_component(s: &str) -> String {
-    let s: String = s.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')).collect();
+    let s: String = s
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .collect();
     let s = s.trim_start_matches('.').replace("..", ".");
-    if s.is_empty() { "x".into() } else { s }
+    if s.is_empty() {
+        "x".into()
+    } else {
+        s
+    }
 }
 
 impl State {
@@ -372,7 +418,8 @@ impl State {
         // Lo de volver al vídeo sólo se ve en su página (puede empezar antes,
         // ver `warm_video`).
         let returning = self.video_returning.get() && app.get_page() == 1;
-        let loading = self.file_loading.get() || self.cache_wait.get() || self.seeking.get() || returning;
+        let loading =
+            self.file_loading.get() || self.cache_wait.get() || self.seeking.get() || returning;
         app.set_loading(loading);
     }
 
@@ -408,7 +455,10 @@ impl State {
                 move || CURRENT.load(Ordering::Relaxed) == gen,
                 move |px| {
                     on_ui(move |st| {
-                        let waiting = move |st: &State| CURRENT.load(Ordering::Relaxed) == gen && st.seek_sheet.get() == Some((sheet, false));
+                        let waiting = move |st: &State| {
+                            CURRENT.load(Ordering::Relaxed) == gen
+                                && st.seek_sheet.get() == Some((sheet, false))
+                        };
                         if !waiting(st) {
                             return;
                         }
@@ -471,13 +521,22 @@ impl State {
     fn play_url(self: &Rc<Self>, url: &str) {
         let app = self.app();
         // Son de este vídeo: no deben quedar para el siguiente aunque éste no se abra.
-        let OpenHint { live, start, poster } = self.hint.take();
+        let OpenHint {
+            live,
+            start,
+            poster,
+        } = self.hint.take();
         // La copia descargada, si la hay: la de vídeo siempre (empieza al
         // momento y no gasta datos); la de sólo audio, si no hay conexión.
         let offline = net::offline();
-        let local = ytdlp::youtube_id(url).and_then(|id| library::find(&self.config.borrow().library_dirs(), &id, offline));
+        let local = ytdlp::youtube_id(url)
+            .and_then(|id| library::find(&self.config.borrow().library_dirs(), &id, offline));
         if local.is_none() && self.tools.borrow().ytdlp.is_none() {
-            self.toast(if app.get_ytdlp_busy() { t!("Espera a que termine de instalarse yt-dlp") } else { t!("Primero instala yt-dlp desde el panel de descargas") });
+            self.toast(if app.get_ytdlp_busy() {
+                t!("Espera a que termine de instalarse yt-dlp")
+            } else {
+                t!("Primero instala yt-dlp desde el panel de descargas")
+            });
             app.set_sidebar_mode(1);
             app.set_sidebar_visible(true);
             return;
@@ -505,12 +564,18 @@ impl State {
         let poster = poster.or_else(|| ytdlp::youtube_id(url).map(|id| youtube::video_thumb(&id)));
         self.show_poster(poster);
         // Los Shorts se repiten hasta pasar al siguiente.
-        let _ = self.mpv.set_property_string("loop-file", if short { "inf" } else { "no" });
+        let _ = self
+            .mpv
+            .set_property_string("loop-file", if short { "inf" } else { "no" });
         self.set_playback_choices(None);
         self.set_subtitle_tracks(Vec::new());
         self.direct_stage.set(Direct::Fresh);
         // Desde donde lo pide el enlace o, si no, donde se dejó.
-        let resume = || ytdlp::youtube_id(url).filter(|_| !short && !live).and_then(|id| progress::resume(&id));
+        let resume = || {
+            ytdlp::youtube_id(url)
+                .filter(|_| !short && !live)
+                .and_then(|id| progress::resume(&id))
+        };
         self.resume_at.set(start.or_else(resume));
         // La app elige los flujos con la información del vídeo (que ya puede
         // estar pedida) y los lee por trozos: mucho más rápido que dejar que
@@ -579,10 +644,19 @@ impl State {
     /// Anota por dónde va el vídeo (ver `progress`); `save`: también en disco.
     fn note_progress(&self, save: bool) {
         let app = self.app();
-        if !app.get_has_media() || self.live.get() || app.get_short_mode() || self.file_loading.get() {
+        if !app.get_has_media()
+            || self.live.get()
+            || app.get_short_mode()
+            || self.file_loading.get()
+        {
             return;
         }
-        if let Some(id) = self.current_url.borrow().as_deref().and_then(ytdlp::youtube_id) {
+        if let Some(id) = self
+            .current_url
+            .borrow()
+            .as_deref()
+            .and_then(ytdlp::youtube_id)
+        {
             progress::note(&id, app.get_position() as f64, app.get_duration() as f64);
         }
         if save {
@@ -594,12 +668,20 @@ impl State {
     /// Por dónde seguir al volver a abrir el vídeo (otra calidad, otro modo…):
     /// donde va o, si aún no ha empezado, donde se había pedido.
     fn resume_position(&self) -> Option<f64> {
-        self.wanted.get().or_else(|| Some(self.app().get_position() as f64).filter(|p| *p > 1.0))
+        self.wanted
+            .get()
+            .or_else(|| Some(self.app().get_position() as f64).filter(|p| *p > 1.0))
     }
 
     /// Capítulo que se reproduce en el segundo `t`.
     fn chapter_at(&self, t: f32) -> SharedString {
-        self.app().get_chapters().iter().take_while(|c| c.start <= t).last().map(|c| c.title).unwrap_or_default()
+        self.app()
+            .get_chapters()
+            .iter()
+            .take_while(|c| c.start <= t)
+            .last()
+            .map(|c| c.title)
+            .unwrap_or_default()
     }
 
     fn start_playback(&self, url: &str, start: Option<f64>) {
@@ -623,7 +705,8 @@ impl State {
             }
         }
         self.stop_live_dvr();
-        let (format, sort) = playback_format(self.config.borrow().playback_height, live, self.light());
+        let (format, sort) =
+            playback_format(self.config.borrow().playback_height, live, self.light());
         let _ = self.mpv.set_property_string("ytdl-format", format);
         // «sub-langs=none»: los subtítulos los añade la app al elegirlos (el
         // hook de mpv cargaría todas las pistas del vídeo).
@@ -634,15 +717,30 @@ impl State {
         let _ = self.mpv.set_property_string("ytdl-raw-options", &raw);
         // En directo, el final del flujo (un corte) debe terminar el archivo
         // para reconectar, no quedarse parado en el último fotograma.
-        let _ = self.mpv.set_property_string("keep-open", if live { "no" } else { "yes" });
-        let local = self.local.borrow().as_ref().map(|f| (f.path.to_string_lossy().into_owned(), f.title.clone()));
-        let direct = (local.is_none() && !live && self.direct_stage.get() != Direct::Off).then(|| self.direct_streams(url)).flatten();
+        let _ = self
+            .mpv
+            .set_property_string("keep-open", if live { "no" } else { "yes" });
+        let local = self
+            .local
+            .borrow()
+            .as_ref()
+            .map(|f| (f.path.to_string_lossy().into_owned(), f.title.clone()));
+        let direct = (local.is_none() && !live && self.direct_stage.get() != Direct::Off)
+            .then(|| self.direct_streams(url))
+            .flatten();
         self.direct.set(direct.is_some());
         let title = match &local {
             Some((_, title)) => title.clone(),
-            None => direct.as_ref().and_then(|_| self.info.borrow().as_ref().and_then(|i| i.title.clone())).unwrap_or_default(),
+            None => direct
+                .as_ref()
+                .and_then(|_| self.info.borrow().as_ref().and_then(|i| i.title.clone()))
+                .unwrap_or_default(),
         };
-        let target = local.as_ref().map(|(p, _)| p.as_str()).or(direct.as_ref().map(|(v, _)| v.as_str())).unwrap_or(url);
+        let target = local
+            .as_ref()
+            .map(|(p, _)| p.as_str())
+            .or(direct.as_ref().map(|(v, _)| v.as_str()))
+            .unwrap_or(url);
         let audio = direct.as_ref().and_then(|(_, a)| a.as_deref());
         self.load_in_mpv(target, audio, &title, start.filter(|_| !live));
     }
@@ -651,12 +749,17 @@ impl State {
     fn load_in_mpv(&self, target: &str, audio: Option<&str>, title: &str, start: Option<f64>) {
         // «start» como opción global en vez de `loadfile … replace -1 start=…`:
         // el índice posicional de loadfile no existe antes de mpv 0.38.
-        let _ = self.mpv.set_property_string("start", &start.map_or_else(|| "none".to_string(), |t| format!("{t:.2}")));
+        let _ = self.mpv.set_property_string(
+            "start",
+            &start.map_or_else(|| "none".to_string(), |t| format!("{t:.2}")),
+        );
         let _ = self.mpv.set_property_string("force-media-title", title);
         // «change-list … append»: una URL lleva «:», que separaría la lista.
         let _ = self.mpv.command(&["change-list", "audio-files", "clr", ""]);
         if let Some(audio) = audio {
-            let _ = self.mpv.command(&["change-list", "audio-files", "append", audio]);
+            let _ = self
+                .mpv
+                .command(&["change-list", "audio-files", "append", audio]);
         }
         if let Err(e) = self.mpv.command(&["loadfile", target, "replace"]) {
             self.app().set_player_error(format!("mpv: {e}").into());
@@ -668,18 +771,33 @@ impl State {
     /// si yt-dlp los ha dado (ver `stream::live`).
     fn live_sources(&self, url: &str) -> Option<(stream::Source, Option<stream::Source>, f64)> {
         let info = self.info.borrow();
-        let info = info.as_ref().filter(|i| i.is_live == Some(true) && ytdlp::youtube_id(url).as_deref() == Some(i.id.as_str()))?;
+        let info = info.as_ref().filter(|i| {
+            i.is_live == Some(true) && ytdlp::youtube_id(url).as_deref() == Some(i.id.as_str())
+        })?;
         let (video, audio) = info.playback(self.config.borrow().playback_height, self.light())?;
         let main = video.or(audio).filter(|f| f.segmented())?;
         let audio = audio.filter(|a| video.is_some() && a.url.is_some());
-        dbg_log(&format!("directo: {} + {}", main.format_id, audio.map_or("-", |a| &a.format_id)));
+        dbg_log(&format!(
+            "directo: {} + {}",
+            main.format_id,
+            audio.map_or("-", |a| &a.format_id)
+        ));
         main.url.as_ref()?;
-        Some((self.stream_source(url, main), audio.map(|a| self.stream_source(url, a)), main.target_duration.unwrap_or(5.0)))
+        Some((
+            self.stream_source(url, main),
+            audio.map(|a| self.stream_source(url, a)),
+            main.target_duration.unwrap_or(5.0),
+        ))
     }
 
     /// Abre un directo con su línea temporal (ver `stream::live`) desde `at`
     /// segundos, o en vivo. Si no se puede, como antes (mpv con su yt-dlp).
-    fn start_live(&self, url: &str, (video, audio, seconds): (stream::Source, Option<stream::Source>, f64), at: Option<f64>) {
+    fn start_live(
+        &self,
+        url: &str,
+        (video, audio, seconds): (stream::Source, Option<stream::Source>, f64),
+        at: Option<f64>,
+    ) {
         let opening = self.live_opening.get() + 1;
         self.live_opening.set(opening);
         let url = url.to_string();
@@ -704,9 +822,16 @@ impl State {
                 *st.live_dvr.borrow_mut() = Some(live);
                 st.direct.set(true);
                 // mpv empieza por el principio de la lista (lo normal en una abierta es el final).
-                let _ = st.mpv.set_property_string("demuxer-lavf-o", "live_start_index=0");
+                let _ = st
+                    .mpv
+                    .set_property_string("demuxer-lavf-o", "live_start_index=0");
                 let _ = st.mpv.set_property_string("keep-open", "no");
-                let title = st.info.borrow().as_ref().and_then(|i| i.title.clone()).unwrap_or_default();
+                let title = st
+                    .info
+                    .borrow()
+                    .as_ref()
+                    .and_then(|i| i.title.clone())
+                    .unwrap_or_default();
                 st.load_in_mpv(&video, audio.as_deref(), &title, start);
             },
         );
@@ -725,7 +850,9 @@ impl State {
     fn seek_to(&self, t: f64) {
         let target = match self.live_dvr.borrow().as_ref() {
             None => {
-                let _ = self.mpv.command_async(&["seek", &format!("{t:.3}"), "absolute"]);
+                let _ = self
+                    .mpv
+                    .command_async(&["seek", &format!("{t:.3}"), "absolute"]);
                 return;
             }
             // No más allá de lo publicado (mpv se quedaría esperando).
@@ -733,14 +860,21 @@ impl State {
                 let t = t.clamp(0.0, live.live_point());
                 self.wanted.set(Some(t));
                 if t >= live.offset() {
-                    let _ = self.mpv.command_async(&["seek", &format!("{:.3}", t - live.offset()), "absolute"]);
+                    let _ = self.mpv.command_async(&[
+                        "seek",
+                        &format!("{:.3}", t - live.offset()),
+                        "absolute",
+                    ]);
                     return;
                 }
                 t
             }
         };
         let url = self.current_url.borrow().clone();
-        if let (Some(url), Some(sources)) = (url.as_deref(), url.as_deref().and_then(|u| self.live_sources(u))) {
+        if let (Some(url), Some(sources)) = (
+            url.as_deref(),
+            url.as_deref().and_then(|u| self.live_sources(u)),
+        ) {
             self.file_loading.set(true);
             self.update_loading();
             self.start_live(url, sources, Some(target));
@@ -750,9 +884,16 @@ impl State {
     fn seek_relative(&self, d: f64) {
         if self.live_dvr.borrow().is_some() {
             // Varias pulsaciones seguidas se suman aunque la primera no haya llegado.
-            self.seek_to(self.wanted.get().unwrap_or(self.app().get_position() as f64) + d);
+            self.seek_to(
+                self.wanted
+                    .get()
+                    .unwrap_or(self.app().get_position() as f64)
+                    + d,
+            );
         } else {
-            let _ = self.mpv.command_async(&["seek", &format!("{d:.3}"), "relative"]);
+            let _ = self
+                .mpv
+                .command_async(&["seek", &format!("{d:.3}"), "relative"]);
         }
     }
 
@@ -764,13 +905,17 @@ impl State {
         let id = CURRENT.fetch_add(1, Relaxed) + 1;
         self.app().set_poster(slint::Image::default());
         if let Some(url) = url {
-            thumbs::request(&url, move || CURRENT.load(Relaxed) == id, move |px| {
-                on_ui(move |st| {
-                    if CURRENT.load(Relaxed) == id && !st.app().get_video_ready() {
-                        st.app().set_poster(px.into_image());
-                    }
-                })
-            });
+            thumbs::request(
+                &url,
+                move || CURRENT.load(Relaxed) == id,
+                move |px| {
+                    on_ui(move |st| {
+                        if CURRENT.load(Relaxed) == id && !st.app().get_video_ready() {
+                            st.app().set_poster(px.into_image());
+                        }
+                    })
+                },
+            );
         }
     }
 
@@ -778,12 +923,22 @@ impl State {
     fn stream_source(&self, url: &str, f: &ytdlp::Format) -> stream::Source {
         let link = f.url.clone().unwrap_or_default();
         let clen = util::url_param(&link, "clen").and_then(|c| c.parse().ok());
-        let (tools, url, id) = (self.tools.borrow().clone(), url.to_string(), f.format_id.clone());
+        let (tools, url, id) = (
+            self.tools.borrow().clone(),
+            url.to_string(),
+            f.format_id.clone(),
+        );
         stream::Source {
-            headers: f.http_headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            headers: f
+                .http_headers
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
             size: f.filesize.map(|s| s as u64).or(clen),
             url: link,
-            renew: Some(Arc::new(move |refused| ytdlp::renewed_link(&tools, &url, &id, refused))),
+            renew: Some(Arc::new(move |refused| {
+                ytdlp::renewed_link(&tools, &url, &id, refused)
+            })),
         }
     }
 
@@ -791,7 +946,10 @@ impl State {
     /// mismo punto con mpv y su yt-dlp (mpv lo daría por acabado, sin error).
     fn stream_refused(&self) {
         let app = self.app();
-        if !self.direct.get() || self.direct_stage.replace(Direct::Off) == Direct::Off || !app.get_has_media() {
+        if !self.direct.get()
+            || self.direct_stage.replace(Direct::Off) == Direct::Off
+            || !app.get_has_media()
+        {
             return;
         }
         dbg_log("flujo rechazado: se pasa a mpv");
@@ -808,8 +966,16 @@ impl State {
     /// Trae a memoria el principio de los flujos de un vídeo que se va a
     /// abrir enseguida (los Shorts de al lado).
     pub fn preload_streams(&self, info: &ytdlp::VideoInfo) {
-        let Some((video, audio)) = info.playback(self.config.borrow().playback_height, self.light()) else { return };
-        for f in [video, audio].into_iter().flatten().filter(|f| f.segments.is_none() && f.url.is_some()) {
+        let Some((video, audio)) =
+            info.playback(self.config.borrow().playback_height, self.light())
+        else {
+            return;
+        };
+        for f in [video, audio]
+            .into_iter()
+            .flatten()
+            .filter(|f| f.segments.is_none() && f.url.is_some())
+        {
             stream::preload(self.stream_source(&nav::watch_url(&info.id), f));
         }
     }
@@ -819,7 +985,9 @@ impl State {
     /// resuelva mpv.
     fn direct_streams(&self, url: &str) -> Option<(String, Option<String>)> {
         let info = self.info.borrow();
-        let info = info.as_ref().filter(|i| ytdlp::youtube_id(url).as_deref() == Some(i.id.as_str()))?;
+        let info = info
+            .as_ref()
+            .filter(|i| ytdlp::youtube_id(url).as_deref() == Some(i.id.as_str()))?;
         let (video, audio) = info.playback(self.config.borrow().playback_height, self.light())?;
         stream::clear_playlists();
         stream::drop_unopened();
@@ -831,7 +999,12 @@ impl State {
         };
         dbg_log(&format!(
             "flujos: {} + {}",
-            video.map_or("-".into(), |f| format!("{} {:?} {:?}p", f.format_id, f.vcodec, f.resolution())),
+            video.map_or("-".into(), |f| format!(
+                "{} {:?} {:?}p",
+                f.format_id,
+                f.vcodec,
+                f.resolution()
+            )),
             audio.map_or("-".into(), |f| format!("{} {:?}", f.format_id, f.acodec))
         ));
         match (video, audio) {
@@ -877,7 +1050,8 @@ impl State {
     /// anunciar una resolución que no es la que se ve.
     fn set_playback_choices(&self, info: Option<&VideoInfo>) {
         let pref = self.config.borrow().playback_height;
-        let (heights, labels, selected) = match info.map(|i| i.heights()).filter(|h| !h.is_empty()) {
+        let (heights, labels, selected) = match info.map(|i| i.heights()).filter(|h| !h.is_empty())
+        {
             None => (vec![pref], vec![playback_label(pref)], 0),
             Some(hs) => {
                 let mut heights = vec![0];
@@ -892,7 +1066,10 @@ impl State {
                     0 => 0,
                     p if p < 0 => heights.len() - 1,
                     // La mayor que no supere la preferida (la que elige yt-dlp).
-                    p => heights.iter().position(|h| *h > 0 && *h <= p).unwrap_or(heights.len() - 2),
+                    p => heights
+                        .iter()
+                        .position(|h| *h > 0 && *h <= p)
+                        .unwrap_or(heights.len() - 2),
                 };
                 (heights, labels, selected)
             }
@@ -911,7 +1088,11 @@ impl State {
             return;
         }
         let h = self.video_height.get();
-        let label = if h > 0 { format!("Auto · {h}p") } else { playback_label(0) };
+        let label = if h > 0 {
+            format!("Auto · {h}p")
+        } else {
+            playback_label(0)
+        };
         let model = app.get_playback_qualities();
         if model.row_count() > 0 && model.row_data(0).as_deref() != Some(label.as_str()) {
             model.set_row_data(0, label.into());
@@ -919,13 +1100,19 @@ impl State {
     }
 
     fn set_playback_quality(&self, index: i32) {
-        let Some(height) = self.playback_heights.borrow().get(index as usize).copied() else { return };
+        let Some(height) = self.playback_heights.borrow().get(index as usize).copied() else {
+            return;
+        };
         self.config.borrow_mut().playback_height = height;
         if !net::offline() {
             self.local.borrow_mut().take();
         }
         // Si aún se espera la información, al llegar ya se elige esta calidad.
-        let url = self.current_url.borrow().clone().filter(|_| !self.awaiting_info.get());
+        let url = self
+            .current_url
+            .borrow()
+            .clone()
+            .filter(|_| !self.awaiting_info.get());
         if let Some(url) = url {
             self.start_playback(&url, self.resume_position());
         }
@@ -950,14 +1137,22 @@ impl State {
                 return None;
             }
             if pref == "orig" {
-                return tracks.iter().position(|t| t.auto && t.key.ends_with("-orig"));
+                return tracks
+                    .iter()
+                    .position(|t| t.auto && t.key.ends_with("-orig"));
             }
-            let find = |auto: bool| tracks.iter().position(|t| t.auto == auto && ytdlp::lang_base(&t.key) == pref);
+            let find = |auto: bool| {
+                tracks
+                    .iter()
+                    .position(|t| t.auto == auto && ytdlp::lang_base(&t.key) == pref)
+            };
             find(false).or_else(|| find(true))
         };
         let mut player_pick = find(&pref);
         let dl_pick = if self.config.borrow().embed_subs {
-            find(&pref).or_else(|| find(&youtube::ui_language())).or_else(|| (!tracks.is_empty()).then_some(0))
+            find(&pref)
+                .or_else(|| find(&youtube::ui_language()))
+                .or_else(|| (!tracks.is_empty()).then_some(0))
         } else {
             None
         };
@@ -992,7 +1187,11 @@ impl State {
     }
 
     fn can_translate(&self) -> bool {
-        self.info.borrow().as_ref().is_some_and(|i| i.translation_langs.first().is_some_and(|l| i.translation(&l.0).is_some()))
+        self.info.borrow().as_ref().is_some_and(|i| {
+            i.translation_langs
+                .first()
+                .is_some_and(|l| i.translation(&l.0).is_some())
+        })
     }
 
     /// Añade (si no estaba) la pista de los generados traducidos a `lang` y
@@ -1000,16 +1199,28 @@ impl State {
     fn add_translation(&self, lang: &str) -> Option<usize> {
         let track = self.info.borrow().as_ref()?.translation(lang)?;
         let mut tracks = self.sub_tracks.borrow_mut();
-        Some(tracks.iter().position(|t| t.translated && t.key == track.key).unwrap_or_else(|| {
-            tracks.push(track);
-            tracks.len() - 1
-        }))
+        Some(
+            tracks
+                .iter()
+                .position(|t| t.translated && t.key == track.key)
+                .unwrap_or_else(|| {
+                    tracks.push(track);
+                    tracks.len() - 1
+                }),
+        )
     }
 
     /// La lista de idiomas a los que traducir, en el mismo menú (el primero
     /// vuelve atrás).
     fn show_translation_menu(&self) {
-        let Some(langs) = self.info.borrow().as_ref().map(|i| i.translation_langs.clone()) else { return };
+        let Some(langs) = self
+            .info
+            .borrow()
+            .as_ref()
+            .map(|i| i.translation_langs.clone())
+        else {
+            return;
+        };
         let mut named: Vec<(String, String)> = langs
             .into_iter()
             .map(|(code, english)| {
@@ -1050,7 +1261,11 @@ impl State {
         let langs = self.sub_languages.borrow().clone();
         if !langs.is_empty() {
             self.show_subtitle_menu();
-            match index.checked_sub(1).and_then(|i| langs.get(i)).and_then(|lang| self.add_translation(lang)) {
+            match index
+                .checked_sub(1)
+                .and_then(|i| langs.get(i))
+                .and_then(|lang| self.add_translation(lang))
+            {
                 Some(i) => {
                     self.show_subtitle_menu();
                     self.select_subtitle(i + 1, true);
@@ -1081,7 +1296,10 @@ impl State {
         }
         app.set_antibot_busy(true);
         background(
-            || potoken::install().and_then(|_| potoken::files().ok_or_else(|| "faltan archivos".to_string())),
+            || {
+                potoken::install()
+                    .and_then(|_| potoken::files().ok_or_else(|| "faltan archivos".to_string()))
+            },
             |st, result| {
                 let app = st.app();
                 app.set_antibot_busy(false);
@@ -1097,7 +1315,10 @@ impl State {
                     Err(e) => {
                         potoken::remove();
                         app.set_antibot(false);
-                        st.toast(t!("No se pudo activar la protección contra bloqueos: {}", e));
+                        st.toast(t!(
+                            "No se pudo activar la protección contra bloqueos: {}",
+                            e
+                        ));
                     }
                 }
             },
@@ -1116,7 +1337,10 @@ impl State {
 
     fn apply_subtitle_style(&self) {
         let s = self.config.borrow().subtitle_style.clone();
-        let color = SUB_COLORS.iter().position(|c| c.eq_ignore_ascii_case(&s.color)).unwrap_or(0);
+        let color = SUB_COLORS
+            .iter()
+            .position(|c| c.eq_ignore_ascii_case(&s.color))
+            .unwrap_or(0);
         self.app().set_subtitle_style(SubtitleStyle {
             scale: s.scale,
             color: color as i32,
@@ -1127,14 +1351,32 @@ impl State {
         });
         // Con fondo, una caja detrás de cada línea («sub-back-color»); sin
         // él, ese color es el de la sombra.
-        let back = if s.background { (s.background_opacity.clamp(0.0, 1.0) * 255.0).round() as u8 } else { 0x80 };
+        let back = if s.background {
+            (s.background_opacity.clamp(0.0, 1.0) * 255.0).round() as u8
+        } else {
+            0x80
+        };
         let props = [
             ("sub-scale", format!("{:.2}", s.scale.clamp(0.5, 2.0))),
             ("sub-color", SUB_COLORS[color].to_string()),
-            ("sub-border-style", if s.background { "background-box" } else { "outline-and-shadow" }.to_string()),
+            (
+                "sub-border-style",
+                if s.background {
+                    "background-box"
+                } else {
+                    "outline-and-shadow"
+                }
+                .to_string(),
+            ),
             ("sub-back-color", format!("#{back:02X}000000")),
-            ("sub-border-size", if s.outline { "3" } else { "0" }.to_string()),
-            ("sub-shadow-offset", if s.outline && !s.background { "1" } else { "0" }.to_string()),
+            (
+                "sub-border-size",
+                if s.outline { "3" } else { "0" }.to_string(),
+            ),
+            (
+                "sub-shadow-offset",
+                if s.outline && !s.background { "1" } else { "0" }.to_string(),
+            ),
             ("sub-pos", s.position.clamp(10, 100).to_string()),
         ];
         for (k, v) in props {
@@ -1148,7 +1390,10 @@ impl State {
             let mut c = self.config.borrow_mut();
             let s = &mut c.subtitle_style;
             s.scale = ui.scale;
-            s.color = SUB_COLORS.get(ui.color.max(0) as usize).unwrap_or(&SUB_COLORS[0]).to_string();
+            s.color = SUB_COLORS
+                .get(ui.color.max(0) as usize)
+                .unwrap_or(&SUB_COLORS[0])
+                .to_string();
             s.outline = ui.outline;
             s.background = ui.background;
             s.background_opacity = ui.opacity;
@@ -1171,7 +1416,9 @@ impl State {
             }
             return;
         }
-        let Some(track) = self.sub_tracks.borrow().get(index - 1).cloned() else { return };
+        let Some(track) = self.sub_tracks.borrow().get(index - 1).cloned() else {
+            return;
+        };
         *self.sub_selected.borrow_mut() = Some(index - 1);
         app.set_subtitle_short(track.short.as_str().into());
         if remember {
@@ -1184,7 +1431,9 @@ impl State {
         let generation = self.info_generation.get();
         let t = track.clone();
         self.with_subtitle_file(&track, move |st, path| {
-            if st.info_generation.get() == generation && *st.sub_selected.borrow() == Some(index - 1) {
+            if st.info_generation.get() == generation
+                && *st.sub_selected.borrow() == Some(index - 1)
+            {
                 st.add_subtitle_to_player(&path, &t);
             }
         });
@@ -1193,8 +1442,12 @@ impl State {
     /// mpv olvida los subtítulos externos al recargar (p. ej. al cambiar de
     /// calidad): se vuelven a añadir.
     fn restore_subtitle(&self) {
-        let Some(i) = *self.sub_selected.borrow() else { return };
-        let Some(track) = self.sub_tracks.borrow().get(i).cloned() else { return };
+        let Some(i) = *self.sub_selected.borrow() else {
+            return;
+        };
+        let Some(track) = self.sub_tracks.borrow().get(i).cloned() else {
+            return;
+        };
         if let Some(path) = self.sub_files.borrow().get(&track.key).cloned() {
             self.add_subtitle_to_player(&path, &track);
         }
@@ -1204,24 +1457,47 @@ impl State {
         let lang = ytdlp::lang_base(&track.key);
         let path = path.to_string_lossy();
         // «cached»: si ya se añadió ese archivo, lo selecciona sin duplicarlo.
-        if let Err(e) = self.mpv.command_async(&["sub-add", &path, "cached", &track.label, &lang]) {
+        if let Err(e) = self
+            .mpv
+            .command_async(&["sub-add", &path, "cached", &track.label, &lang])
+        {
             self.toast(t!("No se pudieron cargar los subtítulos: {}", e));
         }
     }
 
     /// Descarga (una vez por vídeo) el archivo de subtítulos y llama a `f`.
-    fn with_subtitle_file(&self, track: &SubTrack, f: impl FnOnce(&Rc<State>, PathBuf) + Send + 'static) {
+    fn with_subtitle_file(
+        &self,
+        track: &SubTrack,
+        f: impl FnOnce(&Rc<State>, PathBuf) + Send + 'static,
+    ) {
         if let Some(path) = self.sub_files.borrow().get(&track.key).cloned() {
             with_state(|st| f(st, path));
             return;
         }
-        let id = self.info.borrow().as_ref().map(|i| i.id.clone()).unwrap_or_else(|| "video".into());
+        let id = self
+            .info
+            .borrow()
+            .as_ref()
+            .map(|i| i.id.clone())
+            .unwrap_or_else(|| "video".into());
         let generation = self.info_generation.get();
         let (track, key) = (track.clone(), track.key.clone());
         let translated = track.translated.then(|| track.url.clone());
-        let original = self.sub_tracks.borrow().iter().find(|t| t.auto && !t.translated).cloned().filter(|_| track.translated);
+        let original = self
+            .sub_tracks
+            .borrow()
+            .iter()
+            .find(|t| t.auto && !t.translated)
+            .cloned()
+            .filter(|_| track.translated);
         let dir = subs_cache_dir();
-        let path = dir.join(format!("{}.{}.{}", safe_component(&id), safe_component(&key), safe_component(track.file_ext())));
+        let path = dir.join(format!(
+            "{}.{}.{}",
+            safe_component(&id),
+            safe_component(&key),
+            safe_component(track.file_ext())
+        ));
         let dest = path.clone();
         background(
             move || {
@@ -1230,28 +1506,35 @@ impl State {
                     let data = youtube::fetch_subtitles(&t.url, retries)?;
                     Ok(if t.ext == "json3" {
                         let json = String::from_utf8_lossy(&data);
-                        ytdlp::auto_captions_srt(&json, &t.key).ok_or(t!("subtítulos vacíos o no válidos"))?.into_bytes()
+                        ytdlp::auto_captions_srt(&json, &t.key)
+                            .ok_or(t!("subtítulos vacíos o no válidos"))?
+                            .into_bytes()
                     } else if t.auto && t.ext == "srt" {
                         // Los generados se solapan («subtítulos que van rodando»).
-                        ytdlp::tidy_rolling_srt(&String::from_utf8_lossy(&data), &t.key).into_bytes()
+                        ytdlp::tidy_rolling_srt(&String::from_utf8_lossy(&data), &t.key)
+                            .into_bytes()
                     } else {
                         data
                     })
                 };
-                let data = match original.filter(|o| o.file_ext() == "srt" && track.file_ext() == "srt") {
-                    // La traducción automática es lo que más limita YouTube (sin
-                    // un token que sólo genera su web): si la niega, se traducen
-                    // aquí los originales, que sí los da.
-                    Some(original) => fetch(&track, 0).or_else(|e| {
-                        let srt = fetch(&original, 2)?;
-                        ytdlp::translate_srt(&String::from_utf8_lossy(&srt), |texts| youtube::translate(texts, &original.key, &track.key)).map_err(|e2| {
-                            dbg_log(&format!("traducción propia: {e2}"));
-                            e
-                        })
-                        .map(String::into_bytes)
-                    })?,
-                    None => fetch(&track, 2)?,
-                };
+                let data =
+                    match original.filter(|o| o.file_ext() == "srt" && track.file_ext() == "srt") {
+                        // La traducción automática es lo que más limita YouTube (sin
+                        // un token que sólo genera su web): si la niega, se traducen
+                        // aquí los originales, que sí los da.
+                        Some(original) => fetch(&track, 0).or_else(|e| {
+                            let srt = fetch(&original, 2)?;
+                            ytdlp::translate_srt(&String::from_utf8_lossy(&srt), |texts| {
+                                youtube::translate(texts, &original.key, &track.key)
+                            })
+                            .map_err(|e2| {
+                                dbg_log(&format!("traducción propia: {e2}"));
+                                e
+                            })
+                            .map(String::into_bytes)
+                        })?,
+                        None => fetch(&track, 2)?,
+                    };
                 std::fs::write(&dest, data).map_err(|e| e.to_string())
             },
             move |st, result| match result {
@@ -1266,13 +1549,22 @@ impl State {
                     let tracks = st.sub_tracks.borrow().clone();
                     let original = tracks.iter().position(|t| t.auto && !t.translated);
                     // Sólo si es la que se está viendo (no al guardarla en el panel).
-                    let watching = st.sub_selected.borrow().and_then(|i| tracks.get(i)).is_some_and(|t| Some(&t.url) == translated.as_ref());
-                    match original.filter(|_| watching && e.contains("429") && st.info_generation.get() == generation) {
+                    let watching = st
+                        .sub_selected
+                        .borrow()
+                        .and_then(|i| tracks.get(i))
+                        .is_some_and(|t| Some(&t.url) == translated.as_ref());
+                    match original.filter(|_| {
+                        watching && e.contains("429") && st.info_generation.get() == generation
+                    }) {
                         Some(i) => {
                             st.toast(t!("YouTube no deja descargar ahora la traducción automática (error 429): se muestran los subtítulos generados en el idioma original."));
                             st.select_subtitle(i + 1, false);
                         }
-                        None => st.toast(t!("No se pudieron descargar los subtítulos: {}", ellipsize(&e, 140))),
+                        None => st.toast(t!(
+                            "No se pudieron descargar los subtítulos: {}",
+                            ellipsize(&e, 140)
+                        )),
                     }
                 }
             },
@@ -1282,22 +1574,42 @@ impl State {
     /// Guarda los subtítulos elegidos en el panel como archivo aparte.
     fn save_subtitles(self: &Rc<Self>) {
         let index = self.app().get_dl_subtitle_index();
-        let Some(track) = self.sub_tracks.borrow().get((index - 1).max(0) as usize).cloned().filter(|_| index > 0) else {
+        let Some(track) = self
+            .sub_tracks
+            .borrow()
+            .get((index - 1).max(0) as usize)
+            .cloned()
+            .filter(|_| index > 0)
+        else {
             return;
         };
-        let Some(title) = self.info.borrow().as_ref().map(|i| i.title.clone().unwrap_or_else(|| i.id.clone())) else {
+        let Some(title) = self
+            .info
+            .borrow()
+            .as_ref()
+            .map(|i| i.title.clone().unwrap_or_else(|| i.id.clone()))
+        else {
             return;
         };
         let dir = self.config.borrow().download_dir();
         // Sin el «[id]» de las descargas: yt-dlp usa ese mismo nombre para los
         // subtítulos que incrusta y lo borra al terminar.
-        let name = format!("{}.{}.{}", sanitize_file_name(&title), safe_component(&track.key), safe_component(track.file_ext()));
+        let name = format!(
+            "{}.{}.{}",
+            sanitize_file_name(&title),
+            safe_component(&track.key),
+            safe_component(track.file_ext())
+        );
         let label = track.label.clone();
         self.with_subtitle_file(&track, move |st, path| {
             let dest = dir.join(&name);
             match std::fs::copy(&path, &dest) {
                 Ok(bytes) => {
-                    let entry = DownloadEntry { path: Some(dest), dir, ..Default::default() };
+                    let entry = DownloadEntry {
+                        path: Some(dest),
+                        dir,
+                        ..Default::default()
+                    };
                     let id = st.push_download(&title, t!("Subtítulos · {}", label), false, entry);
                     st.update_download(id, |d| {
                         d.state = DL_DONE;
@@ -1327,7 +1639,11 @@ impl State {
                     self.wanted.set(None);
                     self.live_started.set(Some(Instant::now()));
                     if debug() {
-                        dbg_log(&format!("códec={:?} hwdec={:?}", self.mpv.get_string("video-codec"), self.mpv.get_string("hwdec-current")));
+                        dbg_log(&format!(
+                            "códec={:?} hwdec={:?}",
+                            self.mpv.get_string("video-codec"),
+                            self.mpv.get_string("hwdec-current")
+                        ));
                         let mpv = self.mpv.clone();
                         slint::Timer::single_shot(Duration::from_secs(6), move || {
                             dbg_log(&format!(
@@ -1349,19 +1665,34 @@ impl State {
                     self.update_loading();
                 }
                 // Se ha parado para abrir otro (que ya puede estar cargando) o al cerrar.
-                mpv::Event::EndFile { reason: mpv::END_FILE_REASON_STOP | mpv::END_FILE_REASON_REDIRECT, .. } => {}
+                mpv::Event::EndFile {
+                    reason: mpv::END_FILE_REASON_STOP | mpv::END_FILE_REASON_REDIRECT,
+                    ..
+                } => {}
                 mpv::Event::EndFile { reason, error } => {
                     self.file_loading.set(false);
                     self.seeking.set(false);
                     self.update_loading();
-                    if reason == mpv::END_FILE_REASON_EOF && self.live_dvr.borrow().as_ref().is_some_and(|l| l.ended()) {
+                    if reason == mpv::END_FILE_REASON_EOF
+                        && self.live_dvr.borrow().as_ref().is_some_and(|l| l.ended())
+                    {
                         app.set_player_error(t!("El directo ha terminado.").into());
-                    } else if reason == mpv::END_FILE_REASON_EOF && self.live.get() && app.get_has_media() {
+                    } else if reason == mpv::END_FILE_REASON_EOF
+                        && self.live.get()
+                        && app.get_has_media()
+                    {
                         // Corte de un directo: se vuelve a abrir en el punto en vivo
                         // (con un límite para no entrar en bucle si ha terminado).
                         // Tras un rato reproduciendo bien, el contador vuelve a empezar.
-                        let fresh = self.live_started.get().is_some_and(|t| t.elapsed() > Duration::from_secs(60));
-                        let n = if fresh { 1 } else { self.live_reconnects.get() + 1 };
+                        let fresh = self
+                            .live_started
+                            .get()
+                            .is_some_and(|t| t.elapsed() > Duration::from_secs(60));
+                        let n = if fresh {
+                            1
+                        } else {
+                            self.live_reconnects.get() + 1
+                        };
                         self.live_reconnects.set(n);
                         let url = self.current_url.borrow().clone();
                         match url {
@@ -1372,13 +1703,20 @@ impl State {
                         self.recover_playback(error);
                     }
                 }
-                mpv::Event::Log { prefix, level, text } => {
+                mpv::Event::Log {
+                    prefix,
+                    level,
+                    text,
+                } => {
                     // Al abrir un vídeo mpv prueba la decodificación por hardware
                     // (CUDA, VA-API, Vulkan…) y registra como error lo que no
                     // existe en el equipo, p. ej. «Cannot load libcuda.so.1».
                     // No impide reproducir, así que no debe tapar el error real.
-                    let hwdec_probe = ["vd", "vaapi", "cuda", "nvdec", "vulkan", "drm"].contains(&prefix.as_str())
-                        || ["AVHWDeviceContext", "libcuda", "hwdec", "hardware decod"].iter().any(|k| text.contains(k));
+                    let hwdec_probe = ["vd", "vaapi", "cuda", "nvdec", "vulkan", "drm"]
+                        .contains(&prefix.as_str())
+                        || ["AVHWDeviceContext", "libcuda", "hwdec", "hardware decod"]
+                            .iter()
+                            .any(|k| text.contains(k));
                     if (level == "error" || level == "fatal") && !hwdec_probe {
                         let t = ytdlp::clean_error(text.trim());
                         if !t.is_empty() && !t.starts_with("youtube-dl failed") {
@@ -1463,7 +1801,9 @@ impl State {
         let log = self.last_error.borrow().clone();
         let url = self.current_url.borrow().clone().unwrap_or_default();
         if self.local.borrow().is_some() && !net::offline() {
-            dbg_log(&format!("la copia descargada falla, se pasa a YouTube: {log}"));
+            dbg_log(&format!(
+                "la copia descargada falla, se pasa a YouTube: {log}"
+            ));
             self.local.borrow_mut().take();
             self.reopen_after_info(&url);
             return;
@@ -1473,7 +1813,11 @@ impl State {
             // `stream::Stream::renew`): si aun así falla, lo intenta mpv con
             // su yt-dlp. Salvo los directos recién terminados, que mpv no
             // sabe abrir: con enlaces nuevos suelen ir.
-            let segmented = self.info.borrow().as_ref().is_some_and(|i| i.formats.iter().any(ytdlp::Format::segmented));
+            let segmented = self
+                .info
+                .borrow()
+                .as_ref()
+                .is_some_and(|i| i.formats.iter().any(ytdlp::Format::segmented));
             if !segmented {
                 dbg_log(&format!("flujos directos fallidos, se pasa a mpv: {log}"));
                 self.direct_stage.set(Direct::Off);
@@ -1489,13 +1833,21 @@ impl State {
             }
             return;
         }
-        if let Some(mode) = self.tools.borrow().next_mode(&url, self.play_mode.get(), &log) {
+        let next = self
+            .tools
+            .borrow()
+            .next_mode(&url, self.play_mode.get(), &log);
+        if let Some(mode) = next {
             dbg_log(&format!("se repite en modo {mode:?}: {log}"));
             self.play_mode.set(mode);
             self.start_playback(&url, self.resume_position());
             return;
         }
-        let msg = if log.is_empty() { mpv::error_string(error) } else { ytdlp::friendly_error(&log).unwrap_or(log.clone()) };
+        let msg = if log.is_empty() {
+            mpv::error_string(error)
+        } else {
+            ytdlp::friendly_error(&log).unwrap_or(log.clone())
+        };
         app.set_player_offer_sign_in(ytdlp::is_bot_check(&log));
         app.set_player_error(msg.into());
     }
@@ -1539,7 +1891,10 @@ impl State {
                         // aquí: si ya se estaba reproduciendo, se vuelve a abrir.
                         let live_changed = st.apply_info(info);
                         if live_changed && !st.live.get() && st.resume_at.get().is_none() {
-                            st.resume_at.set(ytdlp::youtube_id(&url_for_play).and_then(|id| progress::resume(&id)));
+                            st.resume_at.set(
+                                ytdlp::youtube_id(&url_for_play)
+                                    .and_then(|id| progress::resume(&id)),
+                            );
                         }
                         if waiting || live_changed {
                             st.start_playback(&url_for_play, st.resume_at.take());
@@ -1604,8 +1959,15 @@ impl State {
             chapters
                 .map(|c| {
                     // yt-dlp rellena así el principio cuando no tiene título.
-                    let title = c.title.as_deref().filter(|t| !t.starts_with("<Untitled")).unwrap_or("");
-                    Chapter { start: c.start_time as f32, title: title.into() }
+                    let title = c
+                        .title
+                        .as_deref()
+                        .filter(|t| !t.starts_with("<Untitled"))
+                        .unwrap_or("");
+                    Chapter {
+                        start: c.start_time as f32,
+                        title: title.into(),
+                    }
                 })
                 .collect(),
         ));
@@ -1637,7 +1999,9 @@ impl State {
         let sel = if pref == 0 {
             0
         } else {
-            hs.iter().position(|h| h.is_some_and(|h| h <= pref)).unwrap_or(0)
+            hs.iter()
+                .position(|h| h.is_some_and(|h| h <= pref))
+                .unwrap_or(0)
         };
         app.set_video_qualities(strings(labels));
         app.set_video_quality(sel as i32);
@@ -1672,7 +2036,12 @@ impl State {
             self.set_history_duration(&info.id, &ytdlp::format_time(d));
         }
         *self.info.borrow_mut() = Some(info);
-        let tracks = self.info.borrow().as_ref().map(|i| i.subtitle_tracks(&youtube::ui_language())).unwrap_or_default();
+        let tracks = self
+            .info
+            .borrow()
+            .as_ref()
+            .map(|i| i.subtitle_tracks(&youtube::ui_language()))
+            .unwrap_or_default();
         self.set_subtitle_tracks(tracks);
         app.set_info_state(2);
         live_changed
@@ -1687,7 +2056,9 @@ impl State {
         };
         let app = self.app();
         app.set_audio_formats(strings(choices.iter().map(|c| i18n::tr(c.0))));
-        app.set_audio_qualities(strings(ytdlp::AUDIO_QUALITIES.iter().map(|q| i18n::tr(q.0))));
+        app.set_audio_qualities(strings(
+            ytdlp::AUDIO_QUALITIES.iter().map(|q| i18n::tr(q.0)),
+        ));
         let idx = (self.config.borrow().audio_format as usize).min(choices.len() - 1);
         app.set_audio_format(idx as i32);
         app.set_audio_lossy(choices[idx].1.is_lossy());
@@ -1700,15 +2071,22 @@ impl State {
     fn download_url(&self) -> Option<String> {
         let info = self.info.borrow();
         let info = info.as_ref()?;
-        info.webpage_url.clone().or_else(|| self.current_url.borrow().clone())
+        info.webpage_url
+            .clone()
+            .or_else(|| self.current_url.borrow().clone())
     }
 
     /// Recuerda la carpeta de una descarga y guarda su miniatura, para que se
     /// encuentre y se vea bien sin conexión (ver `library`).
     fn remember_download(&self, path: &std::path::Path) {
-        let known = path.parent().is_some_and(|d| self.config.borrow().library_dirs().iter().any(|x| x == d));
+        let known = path
+            .parent()
+            .is_some_and(|d| self.config.borrow().library_dirs().iter().any(|x| x == d));
         if let (false, Some(dir)) = (known, path.parent()) {
-            self.config.borrow_mut().library_dirs.push(dir.to_path_buf());
+            self.config
+                .borrow_mut()
+                .library_dirs
+                .push(dir.to_path_buf());
             self.config.borrow().save();
         }
         if let Some(id) = library::id_of(path) {
@@ -1753,9 +2131,21 @@ impl State {
             || matches!(&req, DownloadRequest::Format { format_id, .. }
                 if self.format_list.borrow().iter().any(|f| &f.format_id == format_id && !f.has_video()));
         let merged = self.tools.borrow().ffmpeg
-            && matches!(req, DownloadRequest::Video { .. } | DownloadRequest::Format { video_only: true, .. });
+            && matches!(
+                req,
+                DownloadRequest::Video { .. }
+                    | DownloadRequest::Format {
+                        video_only: true,
+                        ..
+                    }
+            );
         let summary = req.summary();
-        let entry = DownloadEntry { dir, merged, job: Some((req, url)), ..Default::default() };
+        let entry = DownloadEntry {
+            dir,
+            merged,
+            job: Some((req, url)),
+            ..Default::default()
+        };
         let id = self.push_download(&title, summary, is_audio, entry);
         // Muestra la lista para que se vea el progreso y, si falla, el motivo.
         self.app().set_panel_tab(3);
@@ -1764,7 +2154,13 @@ impl State {
     }
 
     /// Añade una fila (en espera) a la lista de descargas.
-    fn push_download(&self, title: &str, summary: String, is_audio: bool, entry: DownloadEntry) -> i32 {
+    fn push_download(
+        &self,
+        title: &str,
+        summary: String,
+        is_audio: bool,
+        entry: DownloadEntry,
+    ) -> i32 {
         let id = self.next_download.get();
         self.next_download.set(id + 1);
         let row = DownloadItem {
@@ -1788,28 +2184,53 @@ impl State {
         // termina con el hilo que lo lanza (PR_SET_PDEATHSIG).
         if mode == Mode::Account {
             let tools = self.tools.borrow().clone();
-            background(move || tools.session_bearer(mode), move |st, bearer| st.launch_download(id, mode, bearer));
+            background(
+                move || tools.session_bearer(mode),
+                move |st, bearer| st.launch_download(id, mode, bearer),
+            );
         } else {
             self.launch_download(id, mode, None);
         }
     }
 
     fn launch_download(&self, id: i32, mode: Mode, bearer: Option<String>) {
-        let Some(((req, url), dir)) = self.entries.borrow().get(&id).and_then(|e| Some((e.job.clone()?, e.dir.clone()))) else {
+        // La fila pudo cancelarse durante la ventana diferida (modo Account):
+        // en ese caso no se lanza nada.
+        if self
+            .downloads
+            .iter()
+            .any(|d| d.id == id && d.state == DL_CANCELLED)
+        {
+            return;
+        }
+        let Some(((req, url), dir)) = self
+            .entries
+            .borrow()
+            .get(&id)
+            .and_then(|e| Some((e.job.clone()?, e.dir.clone())))
+        else {
             return;
         };
         // Limita las actualizaciones de progreso a ~8 por segundo.
         let last = Mutex::new(None::<Instant>);
-        let result = ytdlp::spawn_download(&self.tools.borrow(), mode, bearer, &req, &url, &dir, move |ev| {
-            if matches!(ev, DlEvent::Progress { .. }) {
-                let mut last = last.lock().unwrap();
-                if last.is_some_and(|t| t.elapsed() < Duration::from_millis(120)) {
-                    return;
+        let result = ytdlp::spawn_download(
+            &self.tools.borrow(),
+            mode,
+            bearer,
+            &req,
+            &url,
+            &dir,
+            move |ev| {
+                if matches!(ev, DlEvent::Progress { .. }) {
+                    let mut last = last.lock().unwrap();
+                    if last.is_some_and(|t| t.elapsed() < Duration::from_millis(120)) {
+                        return;
+                    }
+                    *last = Some(Instant::now());
                 }
-                *last = Some(Instant::now());
-            }
-            on_ui(move |st| st.on_download_event(id, ev));
-        });
+                on_ui(move |st| st.on_download_event(id, ev));
+            },
+        );
         let process = result
             .map_err(|e| {
                 self.update_download(id, |d| {
@@ -1835,7 +2256,12 @@ impl State {
         self.update_download(id, |d| {
             d.state = DL_QUEUED;
             d.indeterminate = true;
-            d.status = if mode == Mode::Account { t!("Reintentando con tu cuenta…") } else { t!("Reintentando con otro método…") }.into();
+            d.status = if mode == Mode::Account {
+                t!("Reintentando con tu cuenta…")
+            } else {
+                t!("Reintentando con otro método…")
+            }
+            .into();
         });
         self.run_download(id, mode);
         true
@@ -1854,19 +2280,32 @@ impl State {
     }
 
     fn refresh_active(&self) {
-        let n = self.downloads.iter().filter(|d| d.state <= DL_PROCESSING).count();
+        let n = self
+            .downloads
+            .iter()
+            .filter(|d| d.state <= DL_PROCESSING)
+            .count();
         self.app().set_active_downloads(n as i32);
     }
 
     fn on_download_event(&self, id: i32, ev: DlEvent) {
         let merged = self.entries.borrow().get(&id).is_some_and(|e| e.merged);
-        if matches!(ev, DlEvent::Finished(_) | DlEvent::Failed(_) | DlEvent::Cancelled) {
+        if matches!(
+            ev,
+            DlEvent::Finished(_) | DlEvent::Failed(_) | DlEvent::Cancelled
+        ) {
             if let Some(e) = self.entries.borrow_mut().get_mut(&id) {
                 e.process = None;
             }
         }
         match ev {
-            DlEvent::Progress { kind, downloaded, total, speed, eta } => {
+            DlEvent::Progress {
+                kind,
+                downloaded,
+                total,
+                speed,
+                eta,
+            } => {
                 self.update_download(id, |d| {
                     if d.state > DL_PROCESSING {
                         return;
@@ -1925,7 +2364,10 @@ impl State {
                 });
             }
             DlEvent::Finished(path) => {
-                let size = path.as_ref().and_then(|p| p.metadata().ok()).map(|m| ytdlp::human_size(m.len() as f64));
+                let size = path
+                    .as_ref()
+                    .and_then(|p| p.metadata().ok())
+                    .map(|m| ytdlp::human_size(m.len() as f64));
                 let name = path
                     .as_ref()
                     .and_then(|p| p.file_name())
@@ -1986,8 +2428,14 @@ impl State {
         app.set_ytdlp_outdated(tools.ytdlp_outdated.clone().unwrap_or_default().into());
         app.set_ytdlp_version(tools.ytdlp_version.clone().unwrap_or_default().into());
         app.set_has_ffmpeg(tools.ffmpeg);
-        let path = tools.ytdlp.clone().unwrap_or_else(|| ytdlp::app_bin_dir().join("yt-dlp"));
-        let _ = self.mpv.set_property_string("script-opts", &format!("ytdl_hook-ytdl_path={}", path.display()));
+        let path = tools
+            .ytdlp
+            .clone()
+            .unwrap_or_else(|| ytdlp::app_bin_dir().join("yt-dlp"));
+        let _ = self.mpv.set_property_string(
+            "script-opts",
+            &format!("ytdl_hook-ytdl_path={}", path.display()),
+        );
         self.config.borrow_mut().ytdlp_cache = tools.version_cache();
         self.setup_audio_choices();
     }
@@ -2013,7 +2461,11 @@ impl State {
                     let mut t = st.tools.borrow_mut();
                     (t.cookies.take(), t.antibot.take())
                 };
-                *st.tools.borrow_mut() = Tools { cookies, antibot, ..tools };
+                *st.tools.borrow_mut() = Tools {
+                    cookies,
+                    antibot,
+                    ..tools
+                };
                 st.apply_tools();
                 if result.is_ok() {
                     st.config.borrow_mut().ytdlp_checked = util::now_unix();
@@ -2035,7 +2487,9 @@ impl State {
             return;
         };
         // Sólo el que descarga la app puede actualizarse a sí mismo.
-        if !bin.starts_with(ytdlp::app_bin_dir()) || util::now_unix() - self.config.borrow().ytdlp_checked < DAY {
+        if !bin.starts_with(ytdlp::app_bin_dir())
+            || util::now_unix() - self.config.borrow().ytdlp_checked < DAY
+        {
             return;
         }
         self.change_ytdlp(
@@ -2092,7 +2546,10 @@ impl State {
         match c.performance {
             1 => false,
             2 => true,
-            _ => c.slow_since + SLOW_TTL > util::now_unix() as u64 || video::SOFTWARE_GL.load(std::sync::atomic::Ordering::Relaxed),
+            _ => {
+                c.slow_since + SLOW_TTL > util::now_unix() as u64
+                    || video::SOFTWARE_GL.load(std::sync::atomic::Ordering::Relaxed)
+            }
         }
     }
 
@@ -2112,7 +2569,10 @@ impl State {
     fn apply_performance(&self, reload: bool) {
         let light = self.light();
         let values: Vec<(&str, String)> = if light {
-            LIGHT_OPTIONS.iter().map(|(k, v)| (*k, v.to_string())).collect()
+            LIGHT_OPTIONS
+                .iter()
+                .map(|(k, v)| (*k, v.to_string()))
+                .collect()
         } else {
             self.render_defaults.borrow().clone()
         };
@@ -2123,7 +2583,9 @@ impl State {
         app.set_light_active(light);
         app.set_performance(self.config.borrow().performance);
         let url = self.current_url.borrow().clone();
-        if let Some(url) = url.filter(|_| reload && app.get_has_media() && !self.awaiting_info.get()) {
+        if let Some(url) =
+            url.filter(|_| reload && app.get_has_media() && !self.awaiting_info.get())
+        {
             self.start_playback(&url, self.resume_position());
         }
     }
@@ -2172,10 +2634,11 @@ impl State {
     /// tras cerrar un vídeo o cargar una página: glibc se la guarda (~90 MB del
     /// búfer de un vídeo).
     fn trim_soon(&self) {
-        self.trim_timer.start(slint::TimerMode::SingleShot, Duration::from_secs(4), || {
-            // SAFETY: `malloc_trim` se puede llamar desde cualquier hilo.
-            std::thread::spawn(|| unsafe { libc::malloc_trim(0) });
-        });
+        self.trim_timer
+            .start(slint::TimerMode::SingleShot, Duration::from_secs(4), || {
+                // SAFETY: `malloc_trim` se puede llamar desde cualquier hilo.
+                std::thread::spawn(|| unsafe { libc::malloc_trim(0) });
+            });
     }
 
     /// En automático: si el vídeo pierde muchos fotogramas un rato seguido
@@ -2183,14 +2646,29 @@ impl State {
     /// ligero y lo recuerda.
     fn check_frame_drops(&self) {
         let app = self.app();
-        let watching = app.get_has_media() && !app.get_paused() && app.get_video_ready() && !self.awaiting_info.get();
-        if self.config.borrow().performance != 0 || self.light() || !watching || self.video_height.get() == 0 {
+        let watching = app.get_has_media()
+            && !app.get_paused()
+            && app.get_video_ready()
+            && !self.awaiting_info.get();
+        if self.config.borrow().performance != 0
+            || self.light()
+            || !watching
+            || self.video_height.get() == 0
+        {
             self.drops.set(None);
             return;
         }
-        let drops = self.mpv.get_double("frame-drop-count").unwrap_or(0.0) + self.mpv.get_double("decoder-frame-drop-count").unwrap_or(0.0);
+        let drops = self.mpv.get_double("frame-drop-count").unwrap_or(0.0)
+            + self
+                .mpv
+                .get_double("decoder-frame-drop-count")
+                .unwrap_or(0.0);
         let pos = self.mpv.get_double("time-pos").unwrap_or(0.0);
-        let fps = self.mpv.get_double("container-fps").filter(|f| *f > 1.0).unwrap_or(30.0);
+        let fps = self
+            .mpv
+            .get_double("container-fps")
+            .filter(|f| *f > 1.0)
+            .unwrap_or(30.0);
         let speed = self.mpv.get_double("speed").unwrap_or(1.0);
         let mut strikes = 0;
         if let Some((d0, p0, s0)) = self.drops.get() {
@@ -2199,7 +2677,10 @@ impl State {
             if (played - DROP_CHECK.as_secs_f64() * speed).abs() < 2.0 {
                 let ratio = (drops - d0) / (played * fps).max(1.0);
                 strikes = if ratio > 0.08 { s0 + 1 } else { 0 };
-                dbg_log(&format!("fotogramas perdidos: {:.0} % (aviso {strikes})", ratio * 100.0));
+                dbg_log(&format!(
+                    "fotogramas perdidos: {:.0} % (aviso {strikes})",
+                    ratio * 100.0
+                ));
             }
         }
         if strikes >= 2 {
@@ -2256,14 +2737,22 @@ impl State {
                     account::Poll::Done(token) => {
                         let saved = token.save();
                         return on_ui(move |st| match saved {
-                            Ok(()) => st.finish_sign_in(account::Auth::Code(token), t!("Sesión iniciada con tu cuenta de Google").into()),
+                            Ok(()) => st.finish_sign_in(
+                                account::Auth::Code(token),
+                                t!("Sesión iniciada con tu cuenta de Google").into(),
+                            ),
                             Err(e) => st.app().set_account_code_error(e.into()),
                         });
                     }
-                    account::Poll::Failed(e) => return on_ui(move |st| st.app().set_account_code_error(e.into())),
+                    account::Poll::Failed(e) => {
+                        return on_ui(move |st| st.app().set_account_code_error(e.into()))
+                    }
                 }
             }
-            on_ui(|st| st.app().set_account_code_error(t!("El código ha caducado: pide otro.").into()));
+            on_ui(|st| {
+                st.app()
+                    .set_account_code_error(t!("El código ha caducado: pide otro.").into())
+            });
         });
     }
 
@@ -2313,10 +2802,16 @@ impl State {
         background(youtube::account_info, |st, result| match result {
             Ok(Some((name, avatar))) => {
                 st.app().set_account_name(name.into());
-                thumbs::request(&avatar, || true, |px| on_ui(move |st| st.app().set_account_avatar(px.into_image())));
+                thumbs::request(
+                    &avatar,
+                    || true,
+                    |px| on_ui(move |st| st.app().set_account_avatar(px.into_image())),
+                );
             }
             Ok(None) => {
-                st.toast(t!("YouTube ya no acepta la sesión: vuelve a iniciarla desde el menú"));
+                st.toast(t!(
+                    "YouTube ya no acepta la sesión: vuelve a iniciarla desde el menú"
+                ));
                 st.sign_out();
             }
             // Sin conexión: se mantiene.
@@ -2325,9 +2820,13 @@ impl State {
     }
 
     fn sign_in(self: &Rc<Self>, index: i32) {
-        let Some(browser) = self.browsers.borrow().get(index.max(0) as usize).cloned() else { return };
+        let Some(browser) = self.browsers.borrow().get(index.max(0) as usize).cloned() else {
+            return;
+        };
         let Some(ytdlp) = self.tools.borrow().ytdlp.clone() else {
-            self.app().set_account_error(t!("Primero hay que instalar yt-dlp (panel de descargas).").into());
+            self.app().set_account_error(
+                t!("Primero hay que instalar yt-dlp (panel de descargas).").into(),
+            );
             return;
         };
         let app = self.app();
@@ -2340,9 +2839,13 @@ impl State {
                 app.set_account_busy(false);
                 match result {
                     Ok((session, browser)) => {
-                        st.config.borrow_mut().account_browser = Some((browser.id.clone(), browser.dir.clone()));
+                        st.config.borrow_mut().account_browser =
+                            Some((browser.id.clone(), browser.dir.clone()));
                         st.config.borrow().save();
-                        st.finish_sign_in(account::Auth::Cookies(session), t!("Sesión iniciada con tu cuenta de {}", browser.label));
+                        st.finish_sign_in(
+                            account::Auth::Cookies(session),
+                            t!("Sesión iniciada con tu cuenta de {}", browser.label),
+                        );
                     }
                     Err(e) => app.set_account_error(e.into()),
                 }
@@ -2362,7 +2865,9 @@ impl State {
     /// Al arrancar: la sesión guardada y, en segundo plano, una copia nueva
     /// del navegador (YouTube renueva las cookies y la copia se queda vieja).
     fn restore_session(self: &Rc<Self>) {
-        let Some(auth) = account::Auth::load() else { return };
+        let Some(auth) = account::Auth::load() else {
+            return;
+        };
         let browser = matches!(auth, account::Auth::Cookies(_));
         self.set_session(Some(auth));
         if !browser {
@@ -2398,8 +2903,12 @@ impl State {
         app.set_zoom(zoom);
         if (window.scale_factor() - scale).abs() > 0.001 {
             let size = window.size();
-            window.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: scale });
-            window.dispatch_event(slint::platform::WindowEvent::Resized { size: size.to_logical(scale) });
+            window.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
+                scale_factor: scale,
+            });
+            window.dispatch_event(slint::platform::WindowEvent::Resized {
+                size: size.to_logical(scale),
+            });
             window.request_redraw();
         }
         self.window_scale.set(scale);
@@ -2411,7 +2920,8 @@ impl State {
         let app = self.app();
         // Sin pasar de lo que cabe en la ventana con su ancho mínimo.
         let size = app.window().size();
-        let max = (size.width as f32 / MIN_WIDTH).min(size.height as f32 / MIN_HEIGHT) / self.system_scale.get();
+        let max = (size.width as f32 / MIN_WIDTH).min(size.height as f32 / MIN_HEIGHT)
+            / self.system_scale.get();
         let zoom = self.config.borrow().zoom;
         let new = match step {
             0 => Some(1.0),
@@ -2468,19 +2978,35 @@ impl State {
 
 /// YTMPV_DEBUG=1: registro de lo que hace la app (diagnóstico).
 fn debug() -> bool {
-    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("YTMPV_DEBUG").is_some());
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("YTMPV_DEBUG").is_some());
     *ON
 }
 
 fn dbg_log(msg: &str) {
     if debug() {
-        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-        eprintln!("[{}.{:03}] yt-mpv: {msg}", t.as_secs() % 1000, t.subsec_millis());
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        eprintln!(
+            "[{}.{:03}] yt-mpv: {msg}",
+            t.as_secs() % 1000,
+            t.subsec_millis()
+        );
     }
 }
 
 fn sanitize_file_name(s: &str) -> String {
-    let clean: String = s.chars().map(|c| if matches!(c, '/' | '\\' | '\0') { '_' } else { c }).collect();
+    let clean: String = s
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | '\0') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
     ellipsize(clean.trim(), 150)
 }
 
@@ -2571,17 +3097,24 @@ icons! {
 fn load_icon_theme(theme: Option<String>) {
     background(
         move || gtk_theme::find_icons(theme.as_deref(), ICON_NAMES),
-        |st, found| set_icons(&st.app().global::<Icons>(), |name| slint::Image::load_from_path(found.get(name)?).ok()),
+        |st, found| {
+            set_icons(&st.app().global::<Icons>(), |name| {
+                slint::Image::load_from_path(found.get(name)?).ok()
+            })
+        },
     );
 }
 
 fn native_display(window: &slint::Window) -> mpv::NativeDisplay {
     let wh = window.window_handle();
-    let Ok(handle) = wh.display_handle() else { return mpv::NativeDisplay::None };
+    let Ok(handle) = wh.display_handle() else {
+        return mpv::NativeDisplay::None;
+    };
     match handle.as_raw() {
-        RawDisplayHandle::Xlib(h) => {
-            h.display.map(|d| mpv::NativeDisplay::X11(d.as_ptr())).unwrap_or(mpv::NativeDisplay::None)
-        }
+        RawDisplayHandle::Xlib(h) => h
+            .display
+            .map(|d| mpv::NativeDisplay::X11(d.as_ptr()))
+            .unwrap_or(mpv::NativeDisplay::None),
         RawDisplayHandle::Wayland(h) => mpv::NativeDisplay::Wayland(h.display.as_ptr()),
         _ => mpv::NativeDisplay::None,
     }
@@ -2687,17 +3220,33 @@ fn report_fatal(msg: &str) {
     let log = util::app_cache_dir().join("error.log");
     let _ = std::fs::create_dir_all(log.parent().unwrap());
     let _ = std::fs::write(&log, format!("{msg}\n"));
-    let text = t!("YT-MPV no ha podido arrancar:\n\n{}\n\n(Guardado en {})", msg, log.display());
+    let text = t!(
+        "YT-MPV no ha podido arrancar:\n\n{}\n\n(Guardado en {})",
+        msg,
+        log.display()
+    );
     let dialogs: [(&str, &[&str]); 4] = [
-        ("zenity", &["--error", "--title=YT-MPV", "--no-wrap", "--text"]),
+        (
+            "zenity",
+            &["--error", "--title=YT-MPV", "--no-wrap", "--text"],
+        ),
         ("kdialog", &["--title", "YT-MPV", "--error"]),
         ("notify-send", &["-u", "critical", "-a", "YT-MPV", "YT-MPV"]),
         ("xmessage", &["-center"]),
     ];
     for (cmd, args) in dialogs {
         // zenity interpreta marcado: se escapan los caracteres especiales.
-        let body = if cmd == "zenity" { text.replace('&', "&amp;").replace('<', "&lt;") } else { text.clone() };
-        if std::process::Command::new(cmd).args(args).arg(&body).status().is_ok() {
+        let body = if cmd == "zenity" {
+            text.replace('&', "&amp;").replace('<', "&lt;")
+        } else {
+            text.clone()
+        };
+        if std::process::Command::new(cmd)
+            .args(args)
+            .arg(&body)
+            .status()
+            .is_ok()
+        {
             break;
         }
     }
@@ -2716,9 +3265,19 @@ fn main() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         default_hook(info);
-        let msg = info.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| info.payload().downcast_ref::<String>().cloned());
-        let at = info.location().map(|l| format!(" ({}:{})", l.file(), l.line())).unwrap_or_default();
-        report_fatal(&format!("{}{at}", msg.unwrap_or_else(|| "error interno".into())));
+        let msg = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned());
+        let at = info
+            .location()
+            .map(|l| format!(" ({}:{})", l.file(), l.line()))
+            .unwrap_or_default();
+        report_fatal(&format!(
+            "{}{at}",
+            msg.unwrap_or_else(|| "error interno".into())
+        ));
     }));
     if let Err(e) = run() {
         report_fatal(&e.to_string());
@@ -2728,7 +3287,7 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     net::ipv6(); // Lo comprueba en otro hilo antes de abrir nada.
-    // yt-dlp instalado por la app también debe ser visible para el hook de mpv.
+                 // yt-dlp instalado por la app también debe ser visible para el hook de mpv.
     let bin_dir = ytdlp::app_bin_dir();
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut paths: Vec<PathBuf> = vec![bin_dir];
@@ -2739,7 +3298,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let t = gtk_theme::load();
         println!("{t:#?}");
         let icons = gtk_theme::find_icons(t.icon_theme.as_deref(), ICON_NAMES);
-        println!("Iconos del tema encontrados: {}/{}", icons.len(), ICON_NAMES.len());
+        println!(
+            "Iconos del tema encontrados: {}/{}",
+            icons.len(),
+            ICON_NAMES.len()
+        );
         return Ok(());
     }
 
@@ -2763,7 +3326,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Ya hay interfaz donde aplicarlo.
     i18n::set(&config.language);
     app.set_languages(strings(i18n::LANGUAGES.iter().map(|l| l.1)));
-    app.set_language(i18n::LANGUAGES.iter().position(|l| l.0 == i18n::current()).unwrap_or(0) as i32);
+    app.set_language(
+        i18n::LANGUAGES
+            .iter()
+            .position(|l| l.0 == i18n::current())
+            .unwrap_or(0) as i32,
+    );
     let wakeup_pending = Arc::new(AtomicBool::new(false));
     {
         let pending = wakeup_pending.clone();
@@ -2791,7 +3359,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         awaiting_info: Cell::new(false),
         direct: Cell::new(false),
         direct_stage: Cell::new(Direct::Fresh),
-        render_defaults: RefCell::new(LIGHT_OPTIONS.iter().filter_map(|(k, _)| Some((*k, mpv.get_string(k)?))).collect()),
+        render_defaults: RefCell::new(
+            LIGHT_OPTIONS
+                .iter()
+                .filter_map(|(k, _)| Some((*k, mpv.get_string(k)?)))
+                .collect(),
+        ),
         drops: Cell::new(None),
         drop_timer: slint::Timer::default(),
         trim_timer: slint::Timer::default(),
@@ -2863,88 +3436,115 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     app.set_video_container(config.video_container.clamp(0, 2));
     app.set_prefer_h264(config.prefer_h264);
     app.set_embed_meta(config.embed_meta);
-    app.set_audio_quality(config.audio_quality.clamp(0, ytdlp::AUDIO_QUALITIES.len() as i32 - 1));
+    app.set_audio_quality(
+        config
+            .audio_quality
+            .clamp(0, ytdlp::AUDIO_QUALITIES.len() as i32 - 1),
+    );
     app.set_sidebar_visible(config.sidebar_visible);
     app.set_sidebar_mode(config.sidebar_mode.clamp(0, 1));
     clean_stale(&subs_cache_root());
     clean_stale(&stream::playlist_root());
     app.set_download_dir(config::pretty_path(&config.download_dir()).into());
-    app.window()
-        .set_size(slint::LogicalSize::new(config.window_width.max(MIN_WIDTH), config.window_height.max(MIN_HEIGHT)));
+    app.window().set_size(slint::LogicalSize::new(
+        config.window_width.max(MIN_WIDTH),
+        config.window_height.max(MIN_HEIGHT),
+    ));
     app.set_zoom(config.zoom);
     app.set_thumb_size(config.thumb_size.clamp(140.0, 480.0));
     app.set_panel_width(config.panel_width.max(300.0));
     app.set_show_shorts(!config.hide_shorts);
 
     // --- Vídeo embebido: mpv dibuja en una textura OpenGL de Slint -------------
+    // La celda de superficie vive FUERA del bloque para poder vaciarla tras
+    // salir del bucle de eventos si el desmontaje del renderizador no avisó.
+    let surface = Rc::new(RefCell::new(None::<video::VideoSurface>));
+    let gl_teardown = Arc::new(AtomicBool::new(false));
     {
         let weak = app.as_weak();
         let mpv = mpv.clone();
-        let surface: RefCell<Option<video::VideoSurface>> = RefCell::new(None);
+        // La celda se comparte con el cierre del renderizador para poder
+        // vaciarla tras salir del bucle si el desmontaje no llegó a avisar.
         let video_error = state.video_error.clone();
         let redraw_pending = Arc::new(AtomicBool::new(false));
-        let result = app.window().set_rendering_notifier(move |rstate, api| {
-            let slint::GraphicsAPI::NativeOpenGL { get_proc_address } = api else { return };
-            match rstate {
-                slint::RenderingState::RenderingSetup => {
-                    let Some(app) = weak.upgrade() else { return };
-                    let w = weak.clone();
-                    let pending = redraw_pending.clone();
-                    let on_frame = move || {
-                        if !pending.swap(true, Ordering::AcqRel) {
-                            let w = w.clone();
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(a) = w.upgrade() {
-                                    a.window().request_redraw();
-                                }
-                            });
+        let result = app.window().set_rendering_notifier({
+            let surface = surface.clone();
+            let gl_teardown = gl_teardown.clone();
+            move |rstate, api| {
+                let slint::GraphicsAPI::NativeOpenGL { get_proc_address } = api else {
+                    return;
+                };
+                match rstate {
+                    slint::RenderingState::RenderingSetup => {
+                        let Some(app) = weak.upgrade() else { return };
+                        let w = weak.clone();
+                        let pending = redraw_pending.clone();
+                        let on_frame = move || {
+                            if !pending.swap(true, Ordering::AcqRel) {
+                                let w = w.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(a) = w.upgrade() {
+                                        a.window().request_redraw();
+                                    }
+                                });
+                            }
+                        };
+                        match video::VideoSurface::new(
+                            mpv.clone(),
+                            *get_proc_address,
+                            native_display(app.window()),
+                            on_frame,
+                        ) {
+                            Ok(s) => {
+                                *surface.borrow_mut() = Some(s);
+                                // Ya se sabe si hay aceleración gráfica (modo ligero).
+                                slint::Timer::single_shot(Duration::ZERO, || {
+                                    with_state(|st| st.apply_performance(false))
+                                });
+                            }
+                            Err(e) => {
+                                eprintln!("yt-mpv: no se pudo crear el contexto de vídeo: {e}");
+                                *video_error.borrow_mut() =
+                                    t!("No se pudo inicializar el vídeo: {}", e);
+                            }
                         }
-                    };
-                    match video::VideoSurface::new(mpv.clone(), *get_proc_address, native_display(app.window()), on_frame) {
-                        Ok(s) => {
-                            *surface.borrow_mut() = Some(s);
-                            // Ya se sabe si hay aceleración gráfica (modo ligero).
-                            slint::Timer::single_shot(Duration::ZERO, || with_state(|st| st.apply_performance(false)));
+                    }
+                    slint::RenderingState::BeforeRendering => {
+                        redraw_pending.store(false, Ordering::Release);
+                        let Some(app) = weak.upgrade() else { return };
+                        with_state(|st| st.check_scale());
+                        let mut guard = surface.borrow_mut();
+                        let Some(s) = guard.as_mut() else { return };
+                        if !app.get_has_media() {
+                            s.draw(0, 0, *get_proc_address);
+                            return;
                         }
-                        Err(e) => {
-                            eprintln!("yt-mpv: no se pudo crear el contexto de vídeo: {e}");
-                            *video_error.borrow_mut() = t!("No se pudo inicializar el vídeo: {}", e);
+                        let sf = app.window().scale_factor();
+                        let w = (app.get_video_width() * sf).round().max(0.0) as u32;
+                        let h = (app.get_video_height() * sf).round().max(0.0) as u32;
+                        if let Some(img) = s.draw(w, h, *get_proc_address) {
+                            app.set_video_frame(img);
+                        }
+                        if s.take_new_frame() {
+                            with_state(|st| st.video_frame_shown());
                         }
                     }
-                }
-                slint::RenderingState::BeforeRendering => {
-                    redraw_pending.store(false, Ordering::Release);
-                    let Some(app) = weak.upgrade() else { return };
-                    with_state(|st| st.check_scale());
-                    let mut guard = surface.borrow_mut();
-                    let Some(s) = guard.as_mut() else { return };
-                    if !app.get_has_media() {
-                        s.draw(0, 0, *get_proc_address);
-                        return;
+                    slint::RenderingState::AfterRendering => {
+                        if let Some(s) = surface.borrow().as_ref() {
+                            s.report_swap();
+                        }
                     }
-                    let sf = app.window().scale_factor();
-                    let w = (app.get_video_width() * sf).round().max(0.0) as u32;
-                    let h = (app.get_video_height() * sf).round().max(0.0) as u32;
-                    if let Some(img) = s.draw(w, h, *get_proc_address) {
-                        app.set_video_frame(img);
+                    slint::RenderingState::RenderingTeardown => {
+                        gl_teardown.store(true, Ordering::Release);
+                        *surface.borrow_mut() = None;
                     }
-                    if s.take_new_frame() {
-                        with_state(|st| st.video_frame_shown());
-                    }
+                    _ => {}
                 }
-                slint::RenderingState::AfterRendering => {
-                    if let Some(s) = surface.borrow().as_ref() {
-                        s.report_swap();
-                    }
-                }
-                slint::RenderingState::RenderingTeardown => {
-                    *surface.borrow_mut() = None;
-                }
-                _ => {}
             }
         });
         if let Err(e) = result {
-            *state.video_error.borrow_mut() = t!("El renderizador no admite OpenGL: {}", format!("{:?}", e));
+            *state.video_error.borrow_mut() =
+                t!("El renderizador no admite OpenGL: {}", format!("{:?}", e));
         }
     }
 
@@ -2958,22 +3558,30 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             };
             let current = st.current_url.borrow().as_deref() == Some(url.as_str());
-            if ytdlp::youtube_id(&url).is_none() || (current && youtube::link_start(&text).is_none()) {
+            if ytdlp::youtube_id(&url).is_none()
+                || (current && youtube::link_start(&text).is_none())
+            {
                 st.autoload.stop();
                 return;
             }
             // Al pegar o escribir un enlace de YouTube válido se reproduce solo.
             dbg_log("autoload programado");
-            st.autoload.start(slint::TimerMode::SingleShot, Duration::from_millis(700), move || {
-                dbg_log("autoload disparado");
-                // El texto tal cual: la URL normalizada pierde el «t=» y si es un Short.
-                with_state(|st| st.open_input(&text));
-            });
+            st.autoload.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_millis(700),
+                move || {
+                    dbg_log("autoload disparado");
+                    // El texto tal cual: la URL normalizada pierde el «t=» y si es un Short.
+                    with_state(|st| st.open_input(&text));
+                },
+            );
         })
     });
-    app.on_toggle_pause(|| with_state(|st| {
-        let _ = st.mpv.command(&["cycle", "pause"]);
-    }));
+    app.on_toggle_pause(|| {
+        with_state(|st| {
+            let _ = st.mpv.command(&["cycle", "pause"]);
+        })
+    });
     app.on_seek_to(|t| with_state(|st| st.seek_to(t as f64)));
     app.on_chapter_at(|t| {
         let mut title = SharedString::default();
@@ -2988,32 +3596,46 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     app.on_seek_relative(|d| with_state(|st| st.seek_relative(d as f64)));
     app.on_go_live(|| with_state(|st| st.seek_to(f64::MAX)));
-    app.on_set_volume(|v| with_state(|st| {
-        let _ = st.mpv.set_double("volume", v.clamp(0.0, 100.0) as f64);
-        let _ = st.mpv.set_flag("mute", false);
-    }));
-    app.on_toggle_mute(|| with_state(|st| {
-        let _ = st.mpv.command(&["cycle", "mute"]);
-    }));
-    app.on_toggle_fullscreen(|| with_state(|st| {
-        let app = st.app();
-        let fs = !app.window().is_fullscreen();
-        app.window().set_fullscreen(fs);
-        app.set_fullscreen(fs);
-        app.invoke_focus_player();
-    }));
+    app.on_set_volume(|v| {
+        with_state(|st| {
+            let _ = st.mpv.set_double("volume", v.clamp(0.0, 100.0) as f64);
+            let _ = st.mpv.set_flag("mute", false);
+        })
+    });
+    app.on_toggle_mute(|| {
+        with_state(|st| {
+            let _ = st.mpv.command(&["cycle", "mute"]);
+        })
+    });
+    app.on_toggle_fullscreen(|| {
+        with_state(|st| {
+            let app = st.app();
+            let fs = !app.window().is_fullscreen();
+            app.window().set_fullscreen(fs);
+            app.set_fullscreen(fs);
+            app.invoke_focus_player();
+        })
+    });
     app.on_set_playback_quality(|i| with_state(|st| st.set_playback_quality(i)));
-    app.on_set_speed(|i| with_state(|st| {
-        if let Some((_, s)) = SPEEDS.get(i as usize) {
-            let _ = st.mpv.set_double("speed", *s);
-        }
-    }));
+    app.on_set_speed(|i| {
+        with_state(|st| {
+            if let Some((_, s)) = SPEEDS.get(i as usize) {
+                let _ = st.mpv.set_double("speed", *s);
+            }
+        })
+    });
     app.on_close_media(|| with_state(|st| st.close_media()));
     app.on_set_subtitle(|i| with_state(|st| st.subtitle_menu_selected(i.max(0) as usize)));
     app.on_save_subtitles(|| with_state(|st| st.save_subtitles()));
     app.on_subtitle_style_changed(|| with_state(|st| st.subtitle_style_changed()));
     app.on_antibot_accept(|| with_state(|st| st.enable_antibot()));
-    app.on_antibot_changed(|on| with_state(|st| if !on { st.disable_antibot() }));
+    app.on_antibot_changed(|on| {
+        with_state(|st| {
+            if !on {
+                st.disable_antibot()
+            }
+        })
+    });
     app.on_subtitle_style_reset(|| {
         with_state(|st| {
             st.config.borrow_mut().subtitle_style = config::SubStyle::default();
@@ -3025,7 +3647,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // (sub-margin-y va en píxeles de una pantalla de 720 de alto; 22 por defecto).
     app.on_subtitle_lift(|f| {
         with_state(|st| {
-            let _ = st.mpv.set_property_string("sub-margin-y", &format!("{}", 22 + (f.clamp(0.0, 0.5) * 720.0) as i32));
+            let _ = st.mpv.set_property_string(
+                "sub-margin-y",
+                &format!("{}", 22 + (f.clamp(0.0, 0.5) * 720.0) as i32),
+            );
         })
     });
     app.on_go_back(|| with_state(|st| st.go_back()));
@@ -3057,8 +3682,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     {
         let weak = app.as_weak();
         app.on_open_device_page(move || {
-            let url = weak.upgrade().map(|a| a.get_account_code_url().to_string()).filter(|u| u.starts_with("https://"));
-            portal::open_path(Path::new(&url.unwrap_or_else(|| "https://www.google.com/device".into())));
+            let url = weak
+                .upgrade()
+                .map(|a| a.get_account_code_url().to_string())
+                .filter(|u| u.starts_with("https://"));
+            portal::open_path(Path::new(
+                &url.unwrap_or_else(|| "https://www.google.com/device".into()),
+            ));
         });
     }
     watch_pointer(&app);
@@ -3086,115 +3716,184 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     app.on_open_watch_channel(|| with_state(|st| st.open_watch_channel()));
     app.on_watch_toggle_follow(|| with_state(|st| st.watch_toggle_follow()));
     app.on_clear_history(|| with_state(|st| st.clear_history()));
-    app.on_retry_playback(|| with_state(|st| {
-        let url = st.current_url.borrow().clone();
-        if let Some(url) = url {
-            // Como al abrirlo: busca la copia descargada y mira la conexión.
-            st.play_url(&url);
-        }
-    }));
-    app.on_retry_info(|| with_state(|st| {
-        let url = st.current_url.borrow().clone();
-        if let Some(url) = url {
-            st.fetch_info(&url);
-        }
-    }));
+    app.on_retry_playback(|| {
+        with_state(|st| {
+            let url = st.current_url.borrow().clone();
+            if let Some(url) = url {
+                // Como al abrirlo: busca la copia descargada y mira la conexión.
+                st.play_url(&url);
+            }
+        })
+    });
+    app.on_retry_info(|| {
+        with_state(|st| {
+            let url = st.current_url.borrow().clone();
+            if let Some(url) = url {
+                st.fetch_info(&url);
+            }
+        })
+    });
 
-    app.on_download_video(|| with_state(|st| {
-        let app = st.app();
-        let max_height = st.quality_heights.borrow().get(app.get_video_quality() as usize).copied().flatten();
-        let container = ytdlp::CONTAINERS.get(app.get_video_container() as usize).map(|c| c.1).unwrap_or(Container::Mp4);
-        if st.tools.borrow().ffmpeg {
-            st.config.borrow_mut().video_max_height = max_height.unwrap_or(0);
-        }
-        let sub_index = app.get_dl_subtitle_index();
-        let subtitles = (sub_index > 0)
-            .then(|| st.sub_tracks.borrow().get(sub_index as usize - 1).map(|t| (t.key.clone(), t.auto)))
-            .flatten();
-        st.config.borrow_mut().embed_subs = subtitles.is_some();
-        st.start_download(DownloadRequest::Video {
-            max_height,
-            container,
-            prefer_h264: app.get_prefer_h264() && container == Container::Mp4,
-            subtitles,
-            metadata: app.get_embed_meta(),
-        });
-    }));
-    app.on_download_audio(|| with_state(|st| {
-        let app = st.app();
-        let format = st.audio_choices.borrow().get(app.get_audio_format() as usize).copied().unwrap_or(AudioFormat::Original);
-        let quality = ytdlp::AUDIO_QUALITIES.get(app.get_audio_quality() as usize).map(|q| q.1).unwrap_or("0");
-        st.start_download(DownloadRequest::Audio { format, quality, metadata: app.get_embed_meta() });
-    }));
-    app.on_download_format(|id, video_only| with_state(|st| {
-        let metadata = st.app().get_embed_meta();
-        st.start_download(DownloadRequest::Format { format_id: id.to_string(), video_only, metadata });
-    }));
-    app.on_audio_format_changed(|i| with_state(|st| {
-        let lossy = st.audio_choices.borrow().get(i as usize).is_some_and(|f| f.is_lossy());
-        st.app().set_audio_lossy(lossy);
-    }));
+    app.on_download_video(|| {
+        with_state(|st| {
+            let app = st.app();
+            let max_height = st
+                .quality_heights
+                .borrow()
+                .get(app.get_video_quality() as usize)
+                .copied()
+                .flatten();
+            let container = ytdlp::CONTAINERS
+                .get(app.get_video_container() as usize)
+                .map(|c| c.1)
+                .unwrap_or(Container::Mp4);
+            if st.tools.borrow().ffmpeg {
+                st.config.borrow_mut().video_max_height = max_height.unwrap_or(0);
+            }
+            let sub_index = app.get_dl_subtitle_index();
+            let subtitles = (sub_index > 0)
+                .then(|| {
+                    st.sub_tracks
+                        .borrow()
+                        .get(sub_index as usize - 1)
+                        .map(|t| (t.key.clone(), t.auto))
+                })
+                .flatten();
+            st.config.borrow_mut().embed_subs = subtitles.is_some();
+            st.start_download(DownloadRequest::Video {
+                max_height,
+                container,
+                prefer_h264: app.get_prefer_h264() && container == Container::Mp4,
+                subtitles,
+                metadata: app.get_embed_meta(),
+            });
+        })
+    });
+    app.on_download_audio(|| {
+        with_state(|st| {
+            let app = st.app();
+            let format = st
+                .audio_choices
+                .borrow()
+                .get(app.get_audio_format() as usize)
+                .copied()
+                .unwrap_or(AudioFormat::Original);
+            let quality = ytdlp::AUDIO_QUALITIES
+                .get(app.get_audio_quality() as usize)
+                .map(|q| q.1)
+                .unwrap_or("0");
+            st.start_download(DownloadRequest::Audio {
+                format,
+                quality,
+                metadata: app.get_embed_meta(),
+            });
+        })
+    });
+    app.on_download_format(|id, video_only| {
+        with_state(|st| {
+            let metadata = st.app().get_embed_meta();
+            st.start_download(DownloadRequest::Format {
+                format_id: id.to_string(),
+                video_only,
+                metadata,
+            });
+        })
+    });
+    app.on_audio_format_changed(|i| {
+        with_state(|st| {
+            let lossy = st
+                .audio_choices
+                .borrow()
+                .get(i as usize)
+                .is_some_and(|f| f.is_lossy());
+            st.app().set_audio_lossy(lossy);
+        })
+    });
 
-    app.on_choose_folder(|| with_state(|st| {
-        let current = st.config.borrow().download_dir();
-        let parent = parent_window_id(st.app().window());
-        background(
-            move || portal::choose_folder(parent, t!("Carpeta de descargas"), &current),
-            |st, result| match result {
-                Ok(Some(dir)) => {
-                    st.app().set_download_dir(config::pretty_path(&dir).into());
-                    st.config.borrow_mut().download_dir = Some(dir);
-                    st.config.borrow().save();
-                }
-                Ok(None) => {}
-                Err(()) => st.toast(t!("No hay ningún selector de carpetas disponible (portal XDG o zenity)")),
-            },
-        );
-    }));
+    app.on_choose_folder(|| {
+        with_state(|st| {
+            let current = st.config.borrow().download_dir();
+            let parent = parent_window_id(st.app().window());
+            background(
+                move || portal::choose_folder(parent, t!("Carpeta de descargas"), &current),
+                |st, result| match result {
+                    Ok(Some(dir)) => {
+                        st.app().set_download_dir(config::pretty_path(&dir).into());
+                        st.config.borrow_mut().download_dir = Some(dir);
+                        st.config.borrow().save();
+                    }
+                    Ok(None) => {}
+                    Err(()) => st.toast(t!(
+                        "No hay ningún selector de carpetas disponible (portal XDG o zenity)"
+                    )),
+                },
+            );
+        })
+    });
     app.on_open_folder(|| with_state(|st| portal::open_path(&st.config.borrow().download_dir())));
     app.on_install_ytdlp(|| with_state(|st| st.install_ytdlp()));
     app.on_update_ytdlp(|| with_state(|st| st.update_ytdlp()));
 
-    app.on_cancel_download(|id| with_state(|st| {
-        if let Some(e) = st.entries.borrow().get(&id) {
-            if let Some(p) = &e.process {
-                p.cancel();
+    app.on_cancel_download(|id| {
+        with_state(|st| {
+            if let Some(e) = st.entries.borrow().get(&id) {
+                if let Some(p) = &e.process {
+                    p.cancel();
+                } else {
+                    // Sin proceso aún (ventana diferida del modo Account): marcar
+                    // la fila cancelada para que el lanzamiento posterior se rinda.
+                    st.update_download(id, |d| {
+                        if d.state <= DL_RUNNING {
+                            d.state = DL_CANCELLED;
+                            d.indeterminate = false;
+                            d.status = t!("Cancelada").into();
+                        }
+                    });
+                }
             }
-        }
-    }));
-    app.on_remove_download(|id| with_state(|st| {
-        st.entries.borrow_mut().remove(&id);
-        if let Some(i) = st.downloads.iter().position(|d| d.id == id) {
-            st.downloads.remove(i);
-        }
-        st.refresh_active();
-    }));
-    app.on_open_download(|id| with_state(|st| {
-        if let Some(e) = st.entries.borrow().get(&id) {
-            portal::open_path(e.path.as_deref().unwrap_or(&e.dir));
-        }
-    }));
-    app.on_reveal_download(|id| with_state(|st| {
-        if let Some(e) = st.entries.borrow().get(&id) {
-            match &e.path {
-                Some(p) => portal::reveal_path(p),
-                None => portal::open_path(&e.dir),
-            }
-        }
-    }));
-    app.on_clear_downloads(|| with_state(|st| {
-        let mut i = 0;
-        while i < st.downloads.row_count() {
-            let d = st.downloads.row_data(i).unwrap();
-            if d.state >= DL_DONE {
-                st.entries.borrow_mut().remove(&d.id);
+        })
+    });
+    app.on_remove_download(|id| {
+        with_state(|st| {
+            st.entries.borrow_mut().remove(&id);
+            if let Some(i) = st.downloads.iter().position(|d| d.id == id) {
                 st.downloads.remove(i);
-            } else {
-                i += 1;
             }
-        }
-        st.refresh_active();
-    }));
+            st.refresh_active();
+        })
+    });
+    app.on_open_download(|id| {
+        with_state(|st| {
+            if let Some(e) = st.entries.borrow().get(&id) {
+                portal::open_path(e.path.as_deref().unwrap_or(&e.dir));
+            }
+        })
+    });
+    app.on_reveal_download(|id| {
+        with_state(|st| {
+            if let Some(e) = st.entries.borrow().get(&id) {
+                match &e.path {
+                    Some(p) => portal::reveal_path(p),
+                    None => portal::open_path(&e.dir),
+                }
+            }
+        })
+    });
+    app.on_clear_downloads(|| {
+        with_state(|st| {
+            let mut i = 0;
+            while i < st.downloads.row_count() {
+                let d = st.downloads.row_data(i).unwrap();
+                if d.state >= DL_DONE {
+                    st.entries.borrow_mut().remove(&d.id);
+                    st.downloads.remove(i);
+                } else {
+                    i += 1;
+                }
+            }
+            st.refresh_active();
+        })
+    });
 
     app.window().on_close_requested(|| {
         with_state(|st| {
@@ -3235,7 +3934,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     app.set_side_channels(ModelRc::from(state.side.model.clone()));
     state.rebuild_side_channels();
     app.set_antibot(state.tools.borrow().antibot.is_some());
-    state.drop_timer.start(slint::TimerMode::Repeated, DROP_CHECK, || with_state(|st| st.check_frame_drops()));
+    state
+        .drop_timer
+        .start(slint::TimerMode::Repeated, DROP_CHECK, || {
+            with_state(|st| st.check_frame_drops())
+        });
     // Inicio, o la URL pasada por línea de órdenes.
     state.restore_session();
     match std::env::args().nth(1).filter(|a| !a.starts_with('-')) {
@@ -3273,5 +3976,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         cfg.save();
     }
     STATE.with(|s| s.borrow_mut().take());
+    // Tras salir del bucle la celda de vídeo debe quedar vacía: si el
+    // desmontaje del renderizador no liberó la superficie, la retiramos y
+    // la olvidamos — soltarla haría llamadas GL sin contexto vigente, y el
+    // Rc filtrado mantiene vivo el reproductor hasta el fin del proceso.
+    let pending_surface = surface.borrow_mut().take();
+    if let Some(s) = pending_surface {
+        if !gl_teardown.load(Ordering::Acquire) {
+            std::mem::forget(s);
+        }
+    }
     Ok(())
 }

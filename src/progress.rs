@@ -40,11 +40,16 @@ impl Store {
     }
 
     fn note(&mut self, id: &str, pos: f64, len: f64) {
-        if pos < MIN || len < 2.0 * MIN || self.find(id).is_some_and(|s| (s.pos - pos).abs() < 1.0) {
+        if pos < MIN || len < 2.0 * MIN || self.find(id).is_some_and(|s| (s.pos - pos).abs() < 1.0)
+        {
             return;
         }
         self.seen.retain(|s| s.id != id);
-        self.seen.push(Seen { id: id.to_string(), pos: pos.round(), len: len.round() });
+        self.seen.push(Seen {
+            id: id.to_string(),
+            pos: pos.round(),
+            len: len.round(),
+        });
         if self.seen.len() > MAX {
             self.seen.remove(0);
         }
@@ -56,7 +61,13 @@ impl Store {
     }
 
     fn fraction(&self, id: &str) -> f32 {
-        self.find(id).map_or(0.0, |s| if s.finished() { 1.0 } else { (s.pos / s.len) as f32 })
+        self.find(id).map_or(0.0, |s| {
+            if s.finished() {
+                1.0
+            } else {
+                (s.pos / s.len) as f32
+            }
+        })
     }
 }
 
@@ -66,7 +77,10 @@ fn path() -> PathBuf {
 
 fn with<R>(f: impl FnOnce(&mut Store) -> R) -> R {
     static STORE: Mutex<Option<Store>> = Mutex::new(None);
-    f(STORE.lock().unwrap().get_or_insert_with(|| Store { seen: load_json(&path()), dirty: false }))
+    f(STORE.lock().unwrap().get_or_insert_with(|| Store {
+        seen: load_json(&path()),
+        dirty: false,
+    }))
 }
 
 /// Anota por dónde va un vídeo (en memoria; ver `save`).
@@ -94,7 +108,12 @@ pub fn fraction(id: &str) -> f32 {
 }
 
 pub fn clear() {
-    with(|s| *s = Store { seen: Vec::new(), dirty: true });
+    with(|s| {
+        *s = Store {
+            seen: Vec::new(),
+            dirty: true,
+        }
+    });
     save();
 }
 

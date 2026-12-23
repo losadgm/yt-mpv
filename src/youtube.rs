@@ -19,7 +19,8 @@ const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/201001
 const TV_CLIENT_VERSION: &str = "7.20260707.07.00";
 const TV_USER_AGENT: &str = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)";
 /// Error de las peticiones cuando Google ya no acepta la sesión.
-pub const SESSION_EXPIRED: &str = crate::i18n::n("La sesión de YouTube ha caducado: vuelve a iniciarla desde el menú");
+pub const SESSION_EXPIRED: &str =
+    crate::i18n::n("La sesión de YouTube ha caducado: vuelve a iniciarla desde el menú");
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
@@ -166,7 +167,12 @@ fn client() -> &'static Client {
     static CLIENT: OnceLock<Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
         let gl = locale().1;
-        Client { agent: new_agent(ureq::config::IpFamily::Any), context: Mutex::new(None), session: Mutex::new(None), gl }
+        Client {
+            agent: new_agent(ureq::config::IpFamily::Any),
+            context: Mutex::new(None),
+            session: Mutex::new(None),
+            gl,
+        }
     })
 }
 
@@ -185,11 +191,16 @@ fn api_url(endpoint: &str) -> String {
 
 /// Cuerpo de una respuesta, hasta `limit` bytes.
 fn read_body(mut resp: ureq::http::Response<ureq::Body>, limit: u64) -> Result<Vec<u8>, String> {
-    resp.body_mut().with_config().limit(limit).read_to_vec().map_err(describe)
+    resp.body_mut()
+        .with_config()
+        .limit(limit)
+        .read_to_vec()
+        .map_err(describe)
 }
 
 fn read_api_json(resp: ureq::http::Response<ureq::Body>) -> Result<Value, String> {
-    serde_json::from_slice(&read_body(resp, 32 << 20)?).map_err(|e| t!("Respuesta de YouTube no válida: {}", e))
+    serde_json::from_slice(&read_body(resp, 32 << 20)?)
+        .map_err(|e| t!("Respuesta de YouTube no válida: {}", e))
 }
 
 /// Idioma y país de la interfaz de YouTube a partir de LANG (es_ES → es, ES).
@@ -202,7 +213,14 @@ fn locale() -> (String, String) {
     let base = lang.split(['.', '@']).next().unwrap_or("");
     let (l, c) = base.split_once('_').unwrap_or((base, ""));
     let valid = |s: &str, upper: bool| {
-        s.len() == 2 && s.chars().all(|ch| if upper { ch.is_ascii_uppercase() } else { ch.is_ascii_lowercase() })
+        s.len() == 2
+            && s.chars().all(|ch| {
+                if upper {
+                    ch.is_ascii_uppercase()
+                } else {
+                    ch.is_ascii_lowercase()
+                }
+            })
     };
     match (valid(l, false), valid(c, true)) {
         (true, true) => (l.into(), c.into()),
@@ -228,7 +246,10 @@ pub fn code_session() -> bool {
 /// Permiso de la sesión por código (renovado si ha caducado), para yt-dlp.
 /// Puede hacer una petición: no llamarla en el hilo de la interfaz.
 pub fn code_bearer() -> Option<String> {
-    client().bearer(false).ok().map(|b| b.trim_start_matches("Bearer ").to_string())
+    client()
+        .bearer(false)
+        .ok()
+        .map(|b| b.trim_start_matches("Bearer ").to_string())
 }
 
 /// Nombre y foto de la cuenta. `Ok(None)`: YouTube no acepta la sesión.
@@ -238,17 +259,31 @@ pub fn account_info() -> Result<Option<(String, String)>, String> {
             Err(e) if e == crate::i18n::tr(SESSION_EXPIRED) => return Ok(None),
             r => r?,
         };
-        let name = ["accountName", "channelHandle"].iter().filter_map(|k| find(&v, k)).map(text).find(|n| !n.is_empty());
+        let name = ["accountName", "channelHandle"]
+            .iter()
+            .filter_map(|k| find(&v, k))
+            .map(text)
+            .find(|n| !n.is_empty());
         let photo = find(&v, "accountPhoto").map(best_image).unwrap_or_default();
-        return Ok(Some((name.unwrap_or_else(|| t!("Tu cuenta de Google").into()), avatar_url(&photo))));
+        return Ok(Some((
+            name.unwrap_or_else(|| t!("Tu cuenta de Google").into()),
+            avatar_url(&photo),
+        )));
     }
     let v = client().api("account/account_menu", json!({}))?;
     if v["responseContext"]["mainAppWebResponseContext"]["loggedOut"].as_bool() != Some(false) {
         return Ok(None);
     }
-    let h = find(&v, "activeAccountHeaderRenderer").cloned().unwrap_or_default();
-    let name = [text(&h["accountName"]), text(&h["channelHandle"])].into_iter().find(|n| !n.is_empty());
-    Ok(Some((name.unwrap_or_else(|| t!("Tu cuenta").into()), avatar_url(&best_image(&h["accountPhoto"])))))
+    let h = find(&v, "activeAccountHeaderRenderer")
+        .cloned()
+        .unwrap_or_default();
+    let name = [text(&h["accountName"]), text(&h["channelHandle"])]
+        .into_iter()
+        .find(|n| !n.is_empty());
+    Ok(Some((
+        name.unwrap_or_else(|| t!("Tu cuenta").into()),
+        avatar_url(&best_image(&h["accountPhoto"])),
+    )))
 }
 
 /// POST con JSON que devuelve también el JSON de las respuestas de error
@@ -277,8 +312,12 @@ fn describe(e: ureq::Error) -> String {
     let offline = match &e {
         ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => true,
         ureq::Error::Io(io) => {
-            matches!(io.kind(), ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable | ErrorKind::NotConnected)
-                || crate::net::is_network_error(&io.to_string())
+            matches!(
+                io.kind(),
+                ErrorKind::NetworkUnreachable
+                    | ErrorKind::HostUnreachable
+                    | ErrorKind::NotConnected
+            ) || crate::net::is_network_error(&io.to_string())
         }
         _ => false,
     };
@@ -297,7 +336,14 @@ fn describe(e: ureq::Error) -> String {
 /// Descarga un recurso (miniaturas, subtítulos, RSS).
 pub fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
     let c = client();
-    read_body(c.agent.get(url).header("Accept-Language", &c.accept_language()).call().map_err(describe)?, 16 << 20)
+    read_body(
+        c.agent
+            .get(url)
+            .header("Accept-Language", &c.accept_language())
+            .call()
+            .map_err(describe)?,
+        16 << 20,
+    )
 }
 
 /// Descarga unos subtítulos. YouTube limita mucho cuántos se piden desde
@@ -310,7 +356,11 @@ pub fn fetch_subtitles(url: &str, retries: u32) -> Result<Vec<u8>, String> {
     let lang = c.accept_language();
     let mut wait = Duration::from_millis(1000);
     for attempt in 0.. {
-        let agent = if crate::net::ipv6() { AGENT6.get_or_init(|| new_agent(ureq::config::IpFamily::Ipv6Only)) } else { &c.agent };
+        let agent = if crate::net::ipv6() {
+            AGENT6.get_or_init(|| new_agent(ureq::config::IpFamily::Ipv6Only))
+        } else {
+            &c.agent
+        };
         match agent.get(url).header("Accept-Language", &lang).call() {
             Ok(resp) => return read_body(resp, 16 << 20),
             Err(ureq::Error::StatusCode(429)) if attempt < retries => {
@@ -343,7 +393,11 @@ pub fn translate(texts: &[String], from: &str, to: &str) -> Result<Vec<String>, 
         "pt-PT" => "pt-PT".to_string(),
         other => crate::ytdlp::lang_base(other),
     };
-    let url = format!("https://translate.googleapis.com/translate_a/t?client=gtx&format=text&sl={}&tl={}", code(from), code(to));
+    let url = format!(
+        "https://translate.googleapis.com/translate_a/t?client=gtx&format=text&sl={}&tl={}",
+        code(from),
+        code(to)
+    );
     let mut batches: Vec<&[String]> = Vec::new();
     let (mut start, mut size) = (0, 0);
     for (i, t) in texts.iter().enumerate() {
@@ -355,15 +409,27 @@ pub fn translate(texts: &[String], from: &str, to: &str) -> Result<Vec<String>, 
     }
     batches.push(&texts[start..]);
     let send = |batch: &[String]| -> Result<Vec<String>, String> {
-        let resp = client().agent.post(&url).send_form(batch.iter().map(|t| ("q", t.as_str()))).map_err(describe)?;
-        let out: Vec<String> = serde_json::from_slice(&read_body(resp, 4 << 20)?).map_err(|e| e.to_string())?;
-        (out.len() == batch.len()).then_some(out).ok_or_else(|| "traducción incompleta".into())
+        let resp = client()
+            .agent
+            .post(&url)
+            .send_form(batch.iter().map(|t| ("q", t.as_str())))
+            .map_err(describe)?;
+        let out: Vec<String> =
+            serde_json::from_slice(&read_body(resp, 4 << 20)?).map_err(|e| e.to_string())?;
+        (out.len() == batch.len())
+            .then_some(out)
+            .ok_or_else(|| "traducción incompleta".into())
     };
     let mut out = Vec::with_capacity(texts.len());
     for group in batches.chunks(PARALLEL) {
         let results: Vec<_> = std::thread::scope(|s| {
             let jobs: Vec<_> = group.iter().map(|b| s.spawn(|| send(b))).collect();
-            jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("traducción interrumpida".into()))).collect()
+            jobs.into_iter()
+                .map(|j| {
+                    j.join()
+                        .unwrap_or_else(|_| Err("traducción interrumpida".into()))
+                })
+                .collect()
         });
         for r in results {
             out.extend(r?);
@@ -374,7 +440,12 @@ pub fn translate(texts: &[String], from: &str, to: &str) -> Result<Vec<String>, 
 
 /// Descarga un archivo grande (yt-dlp) directamente a disco.
 pub fn download_to(url: &str, dest: &std::path::Path) -> Result<(), String> {
-    let request = client().agent.get(url).config().timeout_global(Some(Duration::from_secs(600))).build();
+    let request = client()
+        .agent
+        .get(url)
+        .config()
+        .timeout_global(Some(Duration::from_secs(600)))
+        .build();
     let mut resp = request.call().map_err(|e| match e {
         ureq::Error::StatusCode(code) => t!("el servidor respondió con un error {}", code),
         e => t!("sin conexión ({})", e),
@@ -394,10 +465,18 @@ fn fetch_context() -> Option<Context> {
     let text = String::from_utf8(fetch_bytes("https://www.youtube.com/sw.js_data").ok()?).ok()?;
     let version = quoted_strings(&text).find(|s| {
         let p: Vec<&str> = s.split('.').collect();
-        p.len() == 4 && p[0] == "2" && p[1].len() == 8 && p.iter().all(|x| x.chars().all(|c| c.is_ascii_digit()))
+        p.len() == 4
+            && p[0] == "2"
+            && p[1].len() == 8
+            && p.iter().all(|x| x.chars().all(|c| c.is_ascii_digit()))
     })?;
-    let visitor = quoted_strings(&text).find(|s| s.starts_with("Cg") && s.len() > 20).unwrap_or_default();
-    Some(Context { version: version.to_string(), visitor: visitor.to_string() })
+    let visitor = quoted_strings(&text)
+        .find(|s| s.starts_with("Cg") && s.len() > 20)
+        .unwrap_or_default();
+    Some(Context {
+        version: version.to_string(),
+        visitor: visitor.to_string(),
+    })
 }
 
 fn quoted_strings(text: &str) -> impl Iterator<Item = &str> {
@@ -422,7 +501,12 @@ impl Client {
         if let Some(c) = fresh {
             *guard = Some(c);
         }
-        guard.get_or_insert_with(|| Context { version: FALLBACK_CLIENT_VERSION.into(), visitor: String::new() }).clone()
+        guard
+            .get_or_insert_with(|| Context {
+                version: FALLBACK_CLIENT_VERSION.into(),
+                visitor: String::new(),
+            })
+            .clone()
     }
 
     fn api(&self, endpoint: &str, body: Value) -> Result<Value, String> {
@@ -439,7 +523,13 @@ impl Client {
         result
     }
 
-    fn api_once(&self, account: bool, endpoint: &str, mut body: Value, refresh: bool) -> Result<Value, String> {
+    fn api_once(
+        &self,
+        account: bool,
+        endpoint: &str,
+        mut body: Value,
+        refresh: bool,
+    ) -> Result<Value, String> {
         let ctx = self.context(refresh);
         body["context"] = json!({
             "client": {
@@ -484,10 +574,18 @@ impl Client {
             _ => return Err(crate::i18n::tr(SESSION_EXPIRED).into()),
         };
         let mut token = old.clone();
-        let bearer = token.bearer(force_refresh)?.ok_or(crate::i18n::tr(SESSION_EXPIRED))?;
+        let bearer = token
+            .bearer(force_refresh)?
+            .ok_or(crate::i18n::tr(SESSION_EXPIRED))?;
         if token.renewed_from(&old) {
             // Si mientras tanto se ha cerrado o cambiado la sesión, no se guarda.
-            if let Some(Auth::Code(t)) = self.session.lock().unwrap().as_mut().filter(|a| matches!(a, Auth::Code(t) if !t.renewed_from(&old))) {
+            if let Some(Auth::Code(t)) = self
+                .session
+                .lock()
+                .unwrap()
+                .as_mut()
+                .filter(|a| matches!(a, Auth::Code(t) if !t.renewed_from(&old)))
+            {
                 let _ = token.save();
                 *t = token;
             }
@@ -526,11 +624,16 @@ impl Client {
 /// Continuación de las listas del cliente de las teles (la de la sección
 /// principal, no la de cada fila horizontal).
 fn tv_continuation(v: &Value) -> Option<String> {
-    ["sectionListRenderer", "sectionListContinuation", "gridRenderer", "gridContinuation"]
-        .iter()
-        .filter_map(|k| find(v, k))
-        .find_map(|s| s["continuations"][0]["nextContinuationData"]["continuation"].as_str())
-        .map(str::to_string)
+    [
+        "sectionListRenderer",
+        "sectionListContinuation",
+        "gridRenderer",
+        "gridContinuation",
+    ]
+    .iter()
+    .filter_map(|k| find(v, k))
+    .find_map(|s| s["continuations"][0]["nextContinuationData"]["continuation"].as_str())
+    .map(str::to_string)
 }
 
 // --- API pública ------------------------------------------------------------------
@@ -557,7 +660,9 @@ fn subscribed_channels(v: &Value) -> Option<Vec<SubChannel>> {
     if sections.is_empty() {
         return None;
     }
-    let tabs = sections.into_iter().flat_map(|s| s["tabs"].as_array().into_iter().flatten());
+    let tabs = sections
+        .into_iter()
+        .flat_map(|s| s["tabs"].as_array().into_iter().flatten());
     let channels = tabs.filter_map(|t| {
         let t = &t["tabRenderer"];
         let id = channel_id_in_params(t["endpoint"]["browseEndpoint"]["params"].as_str()?)?;
@@ -576,7 +681,9 @@ fn channel_id_in_params(params: &str) -> Option<String> {
     let raw = base64_decode(&percent_decode(params))?;
     let at = raw.windows(2).position(|w| w == b"UC")?;
     let id = std::str::from_utf8(raw.get(at..at + 24)?).ok()?;
-    id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_').then(|| id.to_string())
+    id.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        .then(|| id.to_string())
 }
 
 /// Base64 normal o de URL, con o sin «=» al final.
@@ -614,14 +721,26 @@ fn page_of(v: &Value) -> Page {
 /// sigue por su cuenta: la continuación lleva la de la lista principal y,
 /// detrás, la de cada fila, separadas por espacios.
 fn tv_page(v: &Value, mut rows: Vec<String>) -> Page {
-    for list in find_all(v, "horizontalListRenderer").into_iter().chain(find_all(v, "horizontalListContinuation")) {
+    for list in find_all(v, "horizontalListRenderer")
+        .into_iter()
+        .chain(find_all(v, "horizontalListContinuation"))
+    {
         if let Some(t) = list["continuations"][0]["nextContinuationData"]["continuation"].as_str() {
             rows.push(t.to_string());
         }
     }
     let main = tv_continuation(v).unwrap_or_default();
-    let continuation = Some(std::iter::once(main).chain(rows).collect::<Vec<_>>().join(" ")).filter(|t| !t.trim().is_empty());
-    Page { continuation, ..page_of(v) }
+    let continuation = Some(
+        std::iter::once(main)
+            .chain(rows)
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+    .filter(|t| !t.trim().is_empty());
+    Page {
+        continuation,
+        ..page_of(v)
+    }
 }
 
 /// Más del inicio de la tele: la lista principal mientras dure; luego, dos
@@ -636,8 +755,13 @@ fn tv_more(token: &str) -> Result<Page, String> {
     }
     let taken: Vec<String> = rows.drain(..rows.len().min(2)).collect();
     let results: Vec<_> = std::thread::scope(|s| {
-        let jobs: Vec<_> = taken.iter().map(|t| s.spawn(move || client().tv_api("browse", json!({ "continuation": t })))).collect();
-        jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("fallo interno".into()))).collect()
+        let jobs: Vec<_> = taken
+            .iter()
+            .map(|t| s.spawn(move || client().tv_api("browse", json!({ "continuation": t }))))
+            .collect();
+        jobs.into_iter()
+            .map(|j| j.join().unwrap_or_else(|_| Err("fallo interno".into())))
+            .collect()
     });
     let mut page = Page::default();
     let mut error = None;
@@ -646,7 +770,12 @@ fn tv_more(token: &str) -> Result<Page, String> {
             Ok(v) => {
                 let more = tv_page(&v["continuationContents"], Vec::new());
                 page.items.extend(more.items);
-                rows.extend(more.continuation.into_iter().flat_map(|c| c.split(' ').filter(|t| !t.is_empty()).map(str::to_string).collect::<Vec<_>>()));
+                rows.extend(more.continuation.into_iter().flat_map(|c| {
+                    c.split(' ')
+                        .filter(|t| !t.is_empty())
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                }));
             }
             Err(e) => error = Some(e),
         }
@@ -672,7 +801,12 @@ pub fn animated_preview(video_id: &str) -> Option<String> {
         return Some(url.clone()).filter(|u| !u.is_empty());
     }
     let page = search_as(false, video_id, SearchFilter::Videos).ok()?;
-    let url = page.items.into_iter().find(|i| i.id == video_id).map(|i| i.preview).unwrap_or_default();
+    let url = page
+        .items
+        .into_iter()
+        .find(|i| i.id == video_id)
+        .map(|i| i.preview)
+        .unwrap_or_default();
     let mut found = FOUND.lock().unwrap();
     if found.len() >= 200 {
         found.remove(0);
@@ -696,34 +830,55 @@ fn search_as(account: bool, query: &str, filter: SearchFilter) -> Result<Page, S
     if let Some(p) = params {
         body["params"] = json!(p);
     }
-    Ok(page_of(&client().api_as(account, "search", body)?["contents"]))
+    Ok(page_of(
+        &client().api_as(account, "search", body)?["contents"],
+    ))
 }
 
 /// Canal, lista (`VL…`) o página temática de YouTube.
 pub fn browse(browse_id: &str, params: Option<&str>) -> Result<Page, String> {
-    browse_request(browse_id, json!({ "browseId": browse_id, "params": params.unwrap_or("") }))
+    browse_request(
+        browse_id,
+        json!({ "browseId": browse_id, "params": params.unwrap_or("") }),
+    )
 }
 
 /// Busca vídeos dentro de un canal.
 pub fn search_channel(channel_id: &str, query: &str) -> Result<Page, String> {
     /// Pestaña «Buscar» de un canal.
     const SEARCH_TAB: &str = "EgZzZWFyY2jyBgQKAloA";
-    browse_request(channel_id, json!({ "browseId": channel_id, "params": SEARCH_TAB, "query": query }))
+    browse_request(
+        channel_id,
+        json!({ "browseId": channel_id, "params": SEARCH_TAB, "query": query }),
+    )
 }
 
 fn browse_request(browse_id: &str, body: Value) -> Result<Page, String> {
     let v = client().api("browse", body)?;
-    if let Some(alert) = find(&v["alerts"], "text").map(text).filter(|t| !t.is_empty()) {
+    if let Some(alert) = find(&v["alerts"], "text")
+        .map(text)
+        .filter(|t| !t.is_empty())
+    {
         if v["contents"].is_null() {
             return Err(alert);
         }
     }
-    let mut page = Page { header: parse_header(&v), ..Default::default() };
+    let mut page = Page {
+        header: parse_header(&v),
+        ..Default::default()
+    };
 
-    let tabs = v["contents"]["twoColumnBrowseResultsRenderer"]["tabs"].as_array().cloned().unwrap_or_default();
+    let tabs = v["contents"]["twoColumnBrowseResultsRenderer"]["tabs"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     let mut content = &v["contents"];
     for t in &tabs {
-        let t = if t["tabRenderer"].is_object() { &t["tabRenderer"] } else { &t["expandableTabRenderer"] };
+        let t = if t["tabRenderer"].is_object() {
+            &t["tabRenderer"]
+        } else {
+            &t["expandableTabRenderer"]
+        };
         if t["selected"].as_bool() == Some(true) {
             content = &t["content"];
         }
@@ -732,14 +887,31 @@ fn browse_request(browse_id: &str, body: Value) -> Result<Page, String> {
     if browse_id.starts_with("UC") {
         for t in &tabs {
             let t = &t["tabRenderer"];
-            let url = t["endpoint"]["commandMetadata"]["webCommandMetadata"]["url"].as_str().unwrap_or("");
+            let url = t["endpoint"]["commandMetadata"]["webCommandMetadata"]["url"]
+                .as_str()
+                .unwrap_or("");
             let kind = url.rsplit('/').next().unwrap_or("");
-            let params = t["endpoint"]["browseEndpoint"]["params"].as_str().unwrap_or("");
-            if ["videos", "shorts", "streams", "playlists", "podcasts", "releases"].contains(&kind) && !params.is_empty() {
+            let params = t["endpoint"]["browseEndpoint"]["params"]
+                .as_str()
+                .unwrap_or("");
+            if [
+                "videos",
+                "shorts",
+                "streams",
+                "playlists",
+                "podcasts",
+                "releases",
+            ]
+            .contains(&kind)
+                && !params.is_empty()
+            {
                 if t["selected"].as_bool() == Some(true) {
                     page.selected_tab = page.tabs.len();
                 }
-                page.tabs.push(Tab { title: text(&t["title"]), params: params.to_string() });
+                page.tabs.push(Tab {
+                    title: text(&t["title"]),
+                    params: params.to_string(),
+                });
             }
         }
     }
@@ -748,7 +920,11 @@ fn browse_request(browse_id: &str, body: Value) -> Result<Page, String> {
     dedup(&mut page.items);
     // En la página de un canal sus vídeos no repiten el nombre del canal.
     if let Some(h) = page.header.as_ref().filter(|_| browse_id.starts_with("UC")) {
-        for it in page.items.iter_mut().filter(|i| i.channel.is_empty() && i.kind != Kind::Channel) {
+        for it in page
+            .items
+            .iter_mut()
+            .filter(|i| i.channel.is_empty() && i.kind != Kind::Channel)
+        {
             it.channel = h.title.clone();
             it.channel_id = h.channel_id.clone();
         }
@@ -791,10 +967,17 @@ pub fn shorts(token: Option<&str>) -> Result<Page, String> {
         let before = page.items.len();
         for e in v["entries"].as_array().into_iter().flatten() {
             if let Some(id) = e["command"]["reelWatchEndpoint"]["videoId"].as_str() {
-                page.items.push(Item { kind: Kind::Short, id: id.into(), thumbnail: short_thumb(id), ..Default::default() });
+                page.items.push(Item {
+                    kind: Kind::Short,
+                    id: id.into(),
+                    thumbnail: short_thumb(id),
+                    ..Default::default()
+                });
             }
         }
-        page.continuation = find(&v["continuationEndpoint"], "token").and_then(Value::as_str).map(str::to_string);
+        page.continuation = find(&v["continuationEndpoint"], "token")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         match &page.continuation {
             Some(t) if page.items.len() > before => token = t.clone(),
             _ => break,
@@ -826,7 +1009,12 @@ pub fn continuation(endpoint: Endpoint, token: &str) -> Result<Page, String> {
     }
     let v = client().api(endpoint.path(), json!({ "continuation": token }))?;
     let mut page = Page::default();
-    for key in ["onResponseReceivedCommands", "onResponseReceivedActions", "onResponseReceivedEndpoints", "continuationContents"] {
+    for key in [
+        "onResponseReceivedCommands",
+        "onResponseReceivedActions",
+        "onResponseReceivedEndpoints",
+        "continuationContents",
+    ] {
         collect(&v[key], &mut page.items, &mut page.continuation);
     }
     dedup(&mut page.items);
@@ -838,7 +1026,11 @@ pub fn watch(video_id: &str) -> Result<Watch, String> {
     let v = client().api("next", json!({ "videoId": video_id }))?;
     let mut w = Watch::default();
     let results = &v["contents"]["twoColumnWatchNextResults"];
-    for c in results["results"]["results"]["contents"].as_array().into_iter().flatten() {
+    for c in results["results"]["results"]["contents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
         let p = &c["videoPrimaryInfoRenderer"];
         if p.is_object() {
             w.title = text(&p["title"]);
@@ -850,7 +1042,9 @@ pub fn watch(video_id: &str) -> Result<Watch, String> {
         if s.is_object() {
             let o = &s["owner"]["videoOwnerRenderer"];
             w.channel = text(&o["title"]);
-            w.channel_id = browse_id_in(&o["title"]).or_else(|| browse_id_in(&o["navigationEndpoint"])).unwrap_or_default();
+            w.channel_id = browse_id_in(&o["title"])
+                .or_else(|| browse_id_in(&o["navigationEndpoint"]))
+                .unwrap_or_default();
             w.avatar = avatar_url(&best_image(&o["thumbnail"]));
             w.subscribers = text(&o["subscriberCountText"]);
             // Con varios autores, los datos vienen en la lista del diálogo
@@ -859,18 +1053,35 @@ pub fn watch(video_id: &str) -> Result<Watch, String> {
                 w.channel = text(&main["title"]);
                 w.channel_id = browse_id_in(&main["title"]).unwrap_or_default();
                 w.avatar = avatar_url(&best_image(main));
-                let hidden = |c: char| matches!(c, '\u{200e}' | '\u{2068}' | '\u{2069}') || c.is_whitespace();
-                w.subscribers = text(&main["subtitle"]).rsplit('•').next().unwrap_or("").trim_matches(hidden).to_string();
+                let hidden = |c: char| {
+                    matches!(c, '\u{200e}' | '\u{2068}' | '\u{2069}') || c.is_whitespace()
+                };
+                w.subscribers = text(&main["subtitle"])
+                    .rsplit('•')
+                    .next()
+                    .unwrap_or("")
+                    .trim_matches(hidden)
+                    .to_string();
             }
             w.description = first_text(s, &["attributedDescription", "description"]);
         }
     }
-    collect(&results["secondaryResults"], &mut w.related.items, &mut w.related.continuation);
+    collect(
+        &results["secondaryResults"],
+        &mut w.related.items,
+        &mut w.related.continuation,
+    );
     w.related.items.retain(|i| i.id != video_id);
     dedup(&mut w.related.items);
     if w.title.is_empty() {
-        let reason = find(&v["playabilityStatus"], "reason").map(text).unwrap_or_default();
-        return Err(if reason.is_empty() { t!("No se encontró el vídeo").into() } else { reason });
+        let reason = find(&v["playabilityStatus"], "reason")
+            .map(text)
+            .unwrap_or_default();
+        return Err(if reason.is_empty() {
+            t!("No se encontró el vídeo").into()
+        } else {
+            reason
+        });
     }
     Ok(w)
 }
@@ -907,14 +1118,19 @@ pub fn classify(input: &str) -> Target {
     if let Some(list) = query_param(query, "list") {
         return Target::Playlist(list.to_string());
     }
-    if let Some(id) = p.strip_prefix("channel/").map(|r| r.split('/').next().unwrap_or("")) {
+    if let Some(id) = p
+        .strip_prefix("channel/")
+        .map(|r| r.split('/').next().unwrap_or(""))
+    {
         if id.starts_with("UC") {
             return Target::Channel(id.to_string());
         }
     }
     if p.starts_with("results") {
         if let Some(q) = query_param(query, "search_query") {
-            return Target::Search(String::from_utf8_lossy(&percent_decode(&q.replace('+', " "))).into_owned());
+            return Target::Search(
+                String::from_utf8_lossy(&percent_decode(&q.replace('+', " "))).into_owned(),
+            );
         }
     }
     if p.is_empty() {
@@ -941,7 +1157,11 @@ pub fn link_start(url: &str) -> Option<f64> {
         total = total.checked_add(number.parse::<u32>().ok()?.checked_mul(unit)?)?;
         number.clear();
     }
-    total = total.checked_add(if number.is_empty() { 0 } else { number.parse().ok()? })?;
+    total = total.checked_add(if number.is_empty() {
+        0
+    } else {
+        number.parse().ok()?
+    })?;
     (total > 0).then_some(total as f64)
 }
 
@@ -955,8 +1175,16 @@ pub fn description_markdown(text: &str) -> String {
         let mut rest = if line.is_empty() { "\u{a0}" } else { line };
         let mut boundary = true;
         while let Some(c) = rest.chars().next() {
-            if let Some((len, seconds)) = c.is_ascii_digit().then(|| timestamp(rest)).flatten().filter(|_| boundary) {
-                out.push_str(&format!("[{}](t:{seconds})", rest[..len].replace(':', "\\:")));
+            if let Some((len, seconds)) = c
+                .is_ascii_digit()
+                .then(|| timestamp(rest))
+                .flatten()
+                .filter(|_| boundary)
+            {
+                out.push_str(&format!(
+                    "[{}](t:{seconds})",
+                    rest[..len].replace(':', "\\:")
+                ));
                 rest = &rest[len..];
                 boundary = false;
                 continue;
@@ -976,17 +1204,30 @@ pub fn description_markdown(text: &str) -> String {
 /// Tiempo («1:23» o «1:02:03») al principio del texto: cuánto ocupa y en qué
 /// segundo cae.
 fn timestamp(text: &str) -> Option<(usize, u32)> {
-    let len = text.find(|c: char| !c.is_ascii_digit() && c != ':').unwrap_or(text.len());
+    let len = text
+        .find(|c: char| !c.is_ascii_digit() && c != ':')
+        .unwrap_or(text.len());
     // «12:30h», «3:2»…: no lo son.
-    if text[len..].chars().next().is_some_and(char::is_alphanumeric) {
+    if text[len..]
+        .chars()
+        .next()
+        .is_some_and(char::is_alphanumeric)
+    {
         return None;
     }
     let len = text[..len].trim_end_matches(':').len();
     let parts: Vec<&str> = text[..len].split(':').collect();
-    if !(2..=3).contains(&parts.len()) || parts[0].is_empty() || parts[0].len() > 3 || parts[1..].iter().any(|p| p.len() != 2) {
+    if !(2..=3).contains(&parts.len())
+        || parts[0].is_empty()
+        || parts[0].len() > 3
+        || parts[1..].iter().any(|p| p.len() != 2)
+    {
         return None;
     }
-    let n: Vec<u32> = parts.iter().map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    let n: Vec<u32> = parts
+        .iter()
+        .map(|p| p.parse().ok())
+        .collect::<Option<_>>()?;
     (n[1..].iter().all(|&v| v < 60)).then(|| (len, n.iter().fold(0, |t, v| t * 60 + v)))
 }
 
@@ -998,10 +1239,19 @@ pub fn channel_feed(channel_id: &str) -> Result<Vec<(Item, i64)>, String> {
     let xml = String::from_utf8_lossy(&fetch_bytes(&url)?).into_owned();
     let now = now_unix();
     let mut out = Vec::new();
-    let channel = xml.split("<entry>").next().and_then(|h| tag(h, "name")).map(|s| xml_unescape(&s)).unwrap_or_default();
+    let channel = xml
+        .split("<entry>")
+        .next()
+        .and_then(|h| tag(h, "name"))
+        .map(|s| xml_unescape(&s))
+        .unwrap_or_default();
     for entry in xml.split("<entry>").skip(1) {
-        let Some(id) = tag(entry, "yt:videoId") else { continue };
-        let published = tag(entry, "published").and_then(|d| parse_iso_date(&d)).unwrap_or(0);
+        let Some(id) = tag(entry, "yt:videoId") else {
+            continue;
+        };
+        let published = tag(entry, "published")
+            .and_then(|d| parse_iso_date(&d))
+            .unwrap_or(0);
         let views = entry
             .split("<media:statistics views=\"")
             .nth(1)
@@ -1018,9 +1268,17 @@ pub fn channel_feed(channel_id: &str) -> Result<Vec<(Item, i64)>, String> {
         out.push((
             Item {
                 kind: if short { Kind::Short } else { Kind::Video },
-                thumbnail: if short { short_thumb(&id) } else { video_thumb(&id) },
-                title: tag(entry, "title").map(|s| xml_unescape(&s)).unwrap_or_default(),
-                channel: tag(entry, "name").map(|s| xml_unescape(&s)).unwrap_or_else(|| channel.clone()),
+                thumbnail: if short {
+                    short_thumb(&id)
+                } else {
+                    video_thumb(&id)
+                },
+                title: tag(entry, "title")
+                    .map(|s| xml_unescape(&s))
+                    .unwrap_or_default(),
+                channel: tag(entry, "name")
+                    .map(|s| xml_unescape(&s))
+                    .unwrap_or_else(|| channel.clone()),
                 channel_id: channel_id.to_string(),
                 meta: meta.join(" · "),
                 id,
@@ -1055,7 +1313,11 @@ fn xml_unescape(s: &str) -> String {
 fn parse_iso_date(s: &str) -> Option<i64> {
     let num = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
     let (y, m, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
-    let (hh, mm, ss) = (num(11, 13).unwrap_or(0), num(14, 16).unwrap_or(0), num(17, 19).unwrap_or(0));
+    let (hh, mm, ss) = (
+        num(11, 13).unwrap_or(0),
+        num(14, 16).unwrap_or(0),
+        num(17, 19).unwrap_or(0),
+    );
     // Días desde 1970-01-01 (algoritmo de Howard Hinnant).
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -1066,8 +1328,12 @@ fn parse_iso_date(s: &str) -> Option<i64> {
     let days = era * 146097 + doe - 719468;
     let mut t = days * 86400 + hh * 3600 + mm * 60 + ss;
     // Zona horaria «+hh:mm» / «-hh:mm».
-    if let Some(tz) = s.get(19..).filter(|z| z.len() >= 6 && (z.starts_with('+') || z.starts_with('-'))) {
-        let off = tz[1..3].parse::<i64>().unwrap_or(0) * 3600 + tz[4..6].parse::<i64>().unwrap_or(0) * 60;
+    if let Some(tz) = s
+        .get(19..)
+        .filter(|z| z.len() >= 6 && (z.starts_with('+') || z.starts_with('-')))
+    {
+        let off =
+            tz[1..3].parse::<i64>().unwrap_or(0) * 3600 + tz[4..6].parse::<i64>().unwrap_or(0) * 60;
         t -= if tz.starts_with('+') { off } else { -off };
     }
     Some(t)
@@ -1092,12 +1358,20 @@ pub fn compact_count(n: u64) -> String {
     let one_decimal = |v: f64, unit: &str| {
         let text = if v < 10.0 {
             let s = format!("{:.1} {unit}", v).replace(".0 ", " ");
-            if spanish { s.replace('.', ",") } else { s }
+            if spanish {
+                s.replace('.', ",")
+            } else {
+                s
+            }
         } else {
             format!("{:.0} {unit}", v.floor())
         };
         // En inglés va junto: «1.2M».
-        if spanish { text } else { text.replace(' ', "") }
+        if spanish {
+            text
+        } else {
+            text.replace(' ', "")
+        }
     };
     match n {
         n if n < 1_000 => n.to_string(),
@@ -1152,13 +1426,17 @@ fn collect(v: &Value, out: &mut Vec<Item>, cont: &mut Option<String>) {
                     continue;
                 }
                 if k == "continuationItemRenderer" {
-                    if let Some(t) = find(val, "continuationCommand").and_then(|c| c["token"].as_str()) {
+                    if let Some(t) =
+                        find(val, "continuationCommand").and_then(|c| c["token"].as_str())
+                    {
                         *cont = Some(t.to_string());
                     }
                     continue;
                 }
                 if ITEM_KEYS.contains(&k.as_str()) {
-                    if let Some(item) = parse_item(k, val).filter(|i| !i.id.is_empty() && !i.title.is_empty()) {
+                    if let Some(item) =
+                        parse_item(k, val).filter(|i| !i.id.is_empty() && !i.title.is_empty())
+                    {
                         out.push(item);
                     }
                     continue;
@@ -1188,7 +1466,11 @@ fn parse_item(key: &str, v: &Value) -> Option<Item> {
             let id = find(v, "reelWatchEndpoint")
                 .and_then(|e| e["videoId"].as_str())
                 .map(str::to_string)
-                .or_else(|| v["entityId"].as_str().map(|e| e.trim_start_matches("shorts-shelf-item-").to_string()))?;
+                .or_else(|| {
+                    v["entityId"]
+                        .as_str()
+                        .map(|e| e.trim_start_matches("shorts-shelf-item-").to_string())
+                })?;
             Some(Item {
                 kind: Kind::Short,
                 thumbnail: short_thumb(&id),
@@ -1228,10 +1510,17 @@ fn parse_item(key: &str, v: &Value) -> Option<Item> {
                 ..Default::default()
             })
         }
-        "playlistRenderer" | "gridPlaylistRenderer" | "compactPlaylistRenderer" | "radioRenderer" | "compactRadioRenderer" => {
+        "playlistRenderer"
+        | "gridPlaylistRenderer"
+        | "compactPlaylistRenderer"
+        | "radioRenderer"
+        | "compactRadioRenderer" => {
             let id = v["playlistId"].as_str()?.to_string();
             let mix = key.contains("adio") || is_mix(&id);
-            let owner = ["longBylineText", "shortBylineText", "ownerText"].iter().map(|k| &v[*k]).find(|x| x.is_object());
+            let owner = ["longBylineText", "shortBylineText", "ownerText"]
+                .iter()
+                .map(|k| &v[*k])
+                .find(|x| x.is_object());
             let mut count = first_text(v, &["videoCountText", "videoCountShortText"]);
             if count.is_empty() {
                 if let Some(n) = v["videoCount"].as_str() {
@@ -1245,7 +1534,10 @@ fn parse_item(key: &str, v: &Value) -> Option<Item> {
                 .unwrap_or_default();
             Some(Item {
                 kind: if mix { Kind::Mix } else { Kind::Playlist },
-                video_id: find(v, "watchEndpoint").and_then(|w| w["videoId"].as_str()).unwrap_or("").to_string(),
+                video_id: find(v, "watchEndpoint")
+                    .and_then(|w| w["videoId"].as_str())
+                    .unwrap_or("")
+                    .to_string(),
                 title: text(&v["title"]),
                 channel: owner.map(text).unwrap_or_default(),
                 channel_id: owner.and_then(browse_id_in).unwrap_or_default(),
@@ -1259,8 +1551,14 @@ fn parse_item(key: &str, v: &Value) -> Option<Item> {
         _ => {
             let id = v["videoId"].as_str()?.to_string();
             let title = first_text(v, &["title", "headline"]);
-            let owner = ["longBylineText", "ownerText", "shortBylineText"].iter().map(|k| &v[*k]).find(|x| x.is_object());
-            let overlay = find(&v["thumbnailOverlays"], "thumbnailOverlayTimeStatusRenderer");
+            let owner = ["longBylineText", "ownerText", "shortBylineText"]
+                .iter()
+                .map(|k| &v[*k])
+                .find(|x| x.is_object());
+            let overlay = find(
+                &v["thumbnailOverlays"],
+                "thumbnailOverlayTimeStatusRenderer",
+            );
             let mut duration = text(&v["lengthText"]);
             if duration.is_empty() {
                 duration = overlay.map(|o| text(&o["text"])).unwrap_or_default();
@@ -1286,12 +1584,20 @@ fn parse_item(key: &str, v: &Value) -> Option<Item> {
             let short = v["navigationEndpoint"]["reelWatchEndpoint"].is_object();
             Some(Item {
                 kind: if short { Kind::Short } else { Kind::Video },
-                thumbnail: if short { short_thumb(&id) } else { video_thumb(&id) },
+                thumbnail: if short {
+                    short_thumb(&id)
+                } else {
+                    video_thumb(&id)
+                },
                 title,
                 channel: owner.map(text).unwrap_or_default(),
                 channel_id: owner.and_then(browse_id_in).unwrap_or_default(),
                 duration: if live { String::new() } else { duration },
-                meta: meta.into_iter().filter(|m| !m.is_empty()).collect::<Vec<_>>().join(" · "),
+                meta: meta
+                    .into_iter()
+                    .filter(|m| !m.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · "),
                 live,
                 preview: find(&v["richThumbnail"], "movingThumbnailDetails")
                     .and_then(|m| m["thumbnails"][0]["url"].as_str())
@@ -1312,7 +1618,11 @@ fn parse_lockup(v: &Value) -> Option<Item> {
 
     // Filas de metadatos: [[canal], [visualizaciones, fecha]] en vídeos.
     let mut rows: Vec<Vec<(String, bool)>> = Vec::new();
-    for row in md["metadata"]["contentMetadataViewModel"]["metadataRows"].as_array().into_iter().flatten() {
+    for row in md["metadata"]["contentMetadataViewModel"]["metadataRows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
         let parts: Vec<(String, bool)> = row["metadataParts"]
             .as_array()
             .into_iter()
@@ -1322,7 +1632,10 @@ fn parse_lockup(v: &Value) -> Option<Item> {
                 // El texto accesible es la versión completa del abreviado:
                 // «hace 4 años» en vez de «hace 4 a», «42 mil visualizaciones»
                 // en vez de «42 K» junto a un icono.
-                let s = p["accessibilityLabel"].as_str().map(str::to_string).unwrap_or_else(|| text(t));
+                let s = p["accessibilityLabel"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| text(t));
                 (!s.trim().is_empty()).then(|| (s, t["commandRuns"].is_array()))
             })
             .collect();
@@ -1331,12 +1644,22 @@ fn parse_lockup(v: &Value) -> Option<Item> {
         }
     }
     // Las teles ponen todo en una fila sin enlaces: [canal, visualizaciones, fecha].
-    let video = matches!(kind_str, "LOCKUP_CONTENT_TYPE_VIDEO" | "LOCKUP_CONTENT_TYPE_MUSIC");
+    let video = matches!(
+        kind_str,
+        "LOCKUP_CONTENT_TYPE_VIDEO" | "LOCKUP_CONTENT_TYPE_MUSIC"
+    );
     if video && rows.len() == 1 && rows[0].len() >= 3 && !rows[0][0].1 {
         rows[0][0].1 = true;
     }
     let (channel, meta_rows): (String, &[Vec<(String, bool)>]) = if rows.len() >= 2 {
-        (rows[0].iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(" · "), &rows[1..])
+        (
+            rows[0]
+                .iter()
+                .map(|p| p.0.as_str())
+                .collect::<Vec<_>>()
+                .join(" · "),
+            &rows[1..],
+        )
     } else if rows.len() == 1 && rows[0].len() > 1 && rows[0][0].1 {
         (rows[0][0].0.clone(), &[])
     } else {
@@ -1346,24 +1669,45 @@ fn parse_lockup(v: &Value) -> Option<Item> {
     if rows.len() == 1 && rows[0].len() > 1 && rows[0][0].1 {
         meta = rows[0][1..].iter().map(|p| p.0.clone()).collect();
     }
-    let channel_id = browse_id_in(&md["metadata"]).or_else(|| browse_id_in(&md["image"])).unwrap_or_default();
+    let channel_id = browse_id_in(&md["metadata"])
+        .or_else(|| browse_id_in(&md["image"]))
+        .unwrap_or_default();
 
     let badges: Vec<&Value> = find_all(&v["contentImage"], "thumbnailBadgeViewModel");
-    let live = badges.iter().any(|b| b["badgeStyle"].as_str().is_some_and(|s| s.contains("LIVE")));
-    let badge = badges.iter().map(|b| text(&b["text"])).find(|t| !t.is_empty()).unwrap_or_default();
+    let live = badges
+        .iter()
+        .any(|b| b["badgeStyle"].as_str().is_some_and(|s| s.contains("LIVE")));
+    let badge = badges
+        .iter()
+        .map(|b| text(&b["text"]))
+        .find(|t| !t.is_empty())
+        .unwrap_or_default();
 
     // Animación al dejar el puntero encima (ver `preview.rs`).
     let preview = find(&v["contentImage"], "animatedThumbnailOverlayViewModel")
         .and_then(|a| a["thumbnail"]["sources"][0]["url"].as_str())
         .unwrap_or("")
         .to_string();
-    let mut item = Item { id: id.clone(), title, channel, channel_id, meta: meta.join(" · "), live, preview, ..Default::default() };
+    let mut item = Item {
+        id: id.clone(),
+        title,
+        channel,
+        channel_id,
+        meta: meta.join(" · "),
+        live,
+        preview,
+        ..Default::default()
+    };
     match kind_str {
         // Las teles marcan además la música y los Shorts.
         "LOCKUP_CONTENT_TYPE_VIDEO" | "LOCKUP_CONTENT_TYPE_MUSIC" | "LOCKUP_CONTENT_TYPE_SHORT" => {
             let short = find(v, "reelWatchEndpoint").is_some();
             item.kind = if short { Kind::Short } else { Kind::Video };
-            item.thumbnail = if short { short_thumb(&id) } else { video_thumb(&id) };
+            item.thumbnail = if short {
+                short_thumb(&id)
+            } else {
+                video_thumb(&id)
+            };
             item.duration = if live { String::new() } else { badge };
         }
         "LOCKUP_CONTENT_TYPE_CHANNEL" => {
@@ -1375,9 +1719,25 @@ fn parse_lockup(v: &Value) -> Option<Item> {
             // Listas, mixes, pódcasts y álbumes: sólo la primera fila de datos
             // («Actualizada hoy»), sin enlaces («Ver lista completa») ni la
             // lista de canciones de los mixes.
-            item.meta = meta_rows.first().map(|r| r.iter().filter(|p| !p.1).map(|p| p.0.clone()).collect::<Vec<_>>().join(" · ")).unwrap_or_default();
-            item.kind = if is_mix(&id) { Kind::Mix } else { Kind::Playlist };
-            item.video_id = find(v, "watchEndpoint").and_then(|w| w["videoId"].as_str()).unwrap_or("").to_string();
+            item.meta = meta_rows
+                .first()
+                .map(|r| {
+                    r.iter()
+                        .filter(|p| !p.1)
+                        .map(|p| p.0.clone())
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                })
+                .unwrap_or_default();
+            item.kind = if is_mix(&id) {
+                Kind::Mix
+            } else {
+                Kind::Playlist
+            };
+            item.video_id = find(v, "watchEndpoint")
+                .and_then(|w| w["videoId"].as_str())
+                .unwrap_or("")
+                .to_string();
             item.thumbnail = best_image(&v["contentImage"]);
             item.duration = badge;
         }
@@ -1398,20 +1758,35 @@ fn parse_tile(v: &Value) -> Option<Item> {
         .flat_map(|l| l["lineRenderer"]["items"].as_array().into_iter().flatten())
         .map(|i| {
             let t = &i["lineItemRenderer"]["text"];
-            t["accessibility"]["accessibilityData"]["label"].as_str().map(str::to_string).unwrap_or_else(|| text(t))
+            t["accessibility"]["accessibilityData"]["label"]
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| text(t))
         })
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty() && s != "•")
         .collect();
     let header = &v["header"]["tileHeaderRenderer"];
-    let overlay = find(&header["thumbnailOverlays"], "thumbnailOverlayTimeStatusRenderer");
+    let overlay = find(
+        &header["thumbnailOverlays"],
+        "thumbnailOverlayTimeStatusRenderer",
+    );
     let live = overlay.is_some_and(|o| o["style"].as_str() == Some("LIVE"));
-    let mut item = Item { id: id.clone(), title: text(&md["title"]), live, ..Default::default() };
+    let mut item = Item {
+        id: id.clone(),
+        title: text(&md["title"]),
+        live,
+        ..Default::default()
+    };
     match v["contentType"].as_str().unwrap_or("") {
         "TILE_CONTENT_TYPE_VIDEO" => {
             item.kind = Kind::Video;
             item.thumbnail = video_thumb(&id);
-            item.duration = if live { String::new() } else { overlay.map(|o| text(&o["text"])).unwrap_or_default() };
+            item.duration = if live {
+                String::new()
+            } else {
+                overlay.map(|o| text(&o["text"])).unwrap_or_default()
+            };
             if parts.len() >= 2 {
                 item.channel = parts[0].clone();
                 item.meta = parts[1..].join(" · ");
@@ -1432,8 +1807,15 @@ fn parse_tile(v: &Value) -> Option<Item> {
             item.meta = parts.join(" · ");
         }
         "TILE_CONTENT_TYPE_PLAYLIST" => {
-            item.kind = if is_mix(&id) { Kind::Mix } else { Kind::Playlist };
-            item.video_id = find(v, "watchEndpoint").and_then(|w| w["videoId"].as_str()).unwrap_or("").to_string();
+            item.kind = if is_mix(&id) {
+                Kind::Mix
+            } else {
+                Kind::Playlist
+            };
+            item.video_id = find(v, "watchEndpoint")
+                .and_then(|w| w["videoId"].as_str())
+                .unwrap_or("")
+                .to_string();
             item.thumbnail = best_image(&header["thumbnail"]);
             item.duration = overlay.map(|o| text(&o["text"])).unwrap_or_default();
             item.meta = parts.join(" · ");
@@ -1546,7 +1928,10 @@ fn find_all<'a>(v: &'a Value, key: &str) -> Vec<&'a Value> {
 
 /// El primero de los textos `keys` de `v` que no esté vacío.
 fn first_text(v: &Value, keys: &[&str]) -> String {
-    keys.iter().map(|k| text(&v[*k])).find(|t| !t.is_empty()).unwrap_or_default()
+    keys.iter()
+        .map(|k| text(&v[*k]))
+        .find(|t| !t.is_empty())
+        .unwrap_or_default()
 }
 
 /// Id de canal (UC…) de un enlace dentro de `v`.
@@ -1595,7 +1980,10 @@ fn avatar_url(url: &str) -> String {
 /// El avatar de yt3 a `size` px (si la URL no lleva tamaño, tal cual).
 pub fn avatar_sized(url: &str, size: u32) -> String {
     if let Some(pos) = url.rfind("=s") {
-        let digits = url[pos + 2..].chars().take_while(char::is_ascii_digit).count();
+        let digits = url[pos + 2..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .count();
         if digits > 0 {
             return format!("{}=s{size}{}", &url[..pos], &url[pos + 2 + digits..]);
         }
@@ -1623,7 +2011,14 @@ mod tests {
             "[0\\:00](t:0) Intro \\[1\\]\n\n\u{a0}\n\n\\([1\\:02\\:03](t:3723)\\) fin\\*\n\n"
         );
         // Horas del día, proporciones, versiones y enlaces no lo son.
-        for text in ["a las 12:30h", "formato 16:9", "v1:23", "https://x.y/1:23", "1:75", "2024:01:02:03"] {
+        for text in [
+            "a las 12:30h",
+            "formato 16:9",
+            "v1:23",
+            "https://x.y/1:23",
+            "1:75",
+            "2024:01:02:03",
+        ] {
             assert!(!description_markdown(text).contains("](t:"), "{text}");
         }
         let link = |l: &str| link_start(&format!("https://youtu.be/jNQXAC9IVRw?{l}"));
@@ -1634,27 +2029,40 @@ mod tests {
 
     #[test]
     fn classify_input() {
-        assert_eq!(classify("lofi hip hop"), Target::Search("lofi hip hop".into()));
-        assert_eq!(classify("https://youtu.be/jNQXAC9IVRw"), Target::Video("jNQXAC9IVRw".into()));
-        assert_eq!(classify("https://www.youtube.com/playlist?list=PL123"), Target::Playlist("PL123".into()));
+        assert_eq!(
+            classify("lofi hip hop"),
+            Target::Search("lofi hip hop".into())
+        );
+        assert_eq!(
+            classify("https://youtu.be/jNQXAC9IVRw"),
+            Target::Video("jNQXAC9IVRw".into())
+        );
+        assert_eq!(
+            classify("https://www.youtube.com/playlist?list=PL123"),
+            Target::Playlist("PL123".into())
+        );
         assert_eq!(
             classify("https://www.youtube.com/channel/UCXuqSBlHAE6Xw-yeJA0Tunw/videos"),
             Target::Channel("UCXuqSBlHAE6Xw-yeJA0Tunw".into())
         );
-        assert_eq!(classify("youtube.com/@LinusTechTips"), Target::Resolve("https://www.youtube.com/@LinusTechTips".into()));
+        assert_eq!(
+            classify("youtube.com/@LinusTechTips"),
+            Target::Resolve("https://www.youtube.com/@LinusTechTips".into())
+        );
         assert_eq!(
             classify("https://www.youtube.com/results?search_query=hola+mundo%21"),
             Target::Search("hola mundo!".into())
         );
-        assert_eq!(classify("https://vimeo.com/123"), Target::OtherUrl("https://vimeo.com/123".into()));
+        assert_eq!(
+            classify("https://vimeo.com/123"),
+            Target::OtherUrl("https://vimeo.com/123".into())
+        );
     }
 
     /// Tarjetas del cliente de las teles (inicio con código): todo en una fila.
     #[test]
     fn tv_lockups() {
-        let row = |parts: &[(&str, Option<&str>)]| {
-            json!({ "metadataParts": parts.iter().map(|(t, a)| json!({ "text": { "content": t }, "accessibilityLabel": a })).collect::<Vec<_>>() })
-        };
+        let row = |parts: &[(&str, Option<&str>)]| json!({ "metadataParts": parts.iter().map(|(t, a)| json!({ "text": { "content": t }, "accessibilityLabel": a })).collect::<Vec<_>>() });
         let lockup = |kind: &str, short: bool| {
             let mut v = json!({
                 "contentId": "0S_SnT1ah7M",
@@ -1671,8 +2079,26 @@ mod tests {
             v
         };
         let it = parse_lockup(&lockup("LOCKUP_CONTENT_TYPE_MUSIC", false)).unwrap();
-        assert_eq!((it.kind, it.channel.as_str(), it.meta.as_str(), it.duration.as_str()), (Kind::Video, "Lofi Girl", "198 mil visualizaciones · hace 5 meses", "3:21:07"));
-        assert_eq!(parse_lockup(&lockup("LOCKUP_CONTENT_TYPE_SHORT", true)).unwrap().kind, Kind::Short);
+        assert_eq!(
+            (
+                it.kind,
+                it.channel.as_str(),
+                it.meta.as_str(),
+                it.duration.as_str()
+            ),
+            (
+                Kind::Video,
+                "Lofi Girl",
+                "198 mil visualizaciones · hace 5 meses",
+                "3:21:07"
+            )
+        );
+        assert_eq!(
+            parse_lockup(&lockup("LOCKUP_CONTENT_TYPE_SHORT", true))
+                .unwrap()
+                .kind,
+            Kind::Short
+        );
         let feed = json!({ "contents": { "tvBrowseRenderer": { "content": { "tvSurfaceContentRenderer": { "content": { "sectionListRenderer": {
             "contents": [{ "shelfRenderer": { "content": { "horizontalListRenderer": {
                 "items": [{ "lockupViewModel": lockup("LOCKUP_CONTENT_TYPE_VIDEO", false) }],
@@ -1687,7 +2113,8 @@ mod tests {
     #[test]
     fn tv_tiles() {
         let item = |t: &str, a: Option<&str>| json!({ "lineItemRenderer": { "text": { "simpleText": t, "accessibility": a.map(|l| json!({ "accessibilityData": { "label": l } })) } } });
-        let tile = |kind: &str| json!({ "tileRenderer": {
+        let tile = |kind: &str| {
+            json!({ "tileRenderer": {
             "contentId": "0S_SnT1ah7M",
             "contentType": kind,
             "header": { "tileHeaderRenderer": { "thumbnailOverlays": [{ "thumbnailOverlayTimeStatusRenderer": { "style": "DEFAULT", "text": { "simpleText": "12:34" } } }] } },
@@ -1696,15 +2123,30 @@ mod tests {
                 "lines": [{ "lineRenderer": { "items": [item("Lofi Girl", None), item(" • ", None), item("", None), item("198 K", Some("198 mil visualizaciones")), item(" • ", None), item("hace 5 m", Some("hace 5 meses"))] } }]
             } },
             "onLongPressCommand": { "showMenuCommand": { "menu": { "menuRenderer": { "items": [{ "menuNavigationItemRenderer": { "navigationEndpoint": { "browseEndpoint": { "browseId": "UCSJ4gkVC6NrvII8umztf0Ow" } } } }] } } } }
-        } });
+        } })
+        };
         let page = json!({ "contents": [tile("TILE_CONTENT_TYPE_VIDEO"), tile("TILE_CONTENT_TYPE_SHORTS"), { "adSlotRenderer": tile("TILE_CONTENT_TYPE_VIDEO") }] });
         let mut items = Vec::new();
         collect(&page, &mut items, &mut None);
         assert_eq!(items.len(), 2);
         let v = &items[0];
         assert_eq!(
-            (v.kind, v.title.as_str(), v.channel.as_str(), v.channel_id.as_str(), v.meta.as_str(), v.duration.as_str()),
-            (Kind::Video, "Lofi Zen", "Lofi Girl", "UCSJ4gkVC6NrvII8umztf0Ow", "198 mil visualizaciones · hace 5 meses", "12:34")
+            (
+                v.kind,
+                v.title.as_str(),
+                v.channel.as_str(),
+                v.channel_id.as_str(),
+                v.meta.as_str(),
+                v.duration.as_str()
+            ),
+            (
+                Kind::Video,
+                "Lofi Zen",
+                "Lofi Girl",
+                "UCSJ4gkVC6NrvII8umztf0Ow",
+                "198 mil visualizaciones · hace 5 meses",
+                "12:34"
+            )
         );
         assert_eq!(items[1].kind, Kind::Short);
     }
@@ -1712,14 +2154,23 @@ mod tests {
     #[test]
     fn dates_and_counts() {
         assert_eq!(parse_iso_date("1970-01-02T00:00:00+00:00"), Some(86400));
-        assert_eq!(parse_iso_date("2000-01-01T00:00:00+00:00"), Some(946_684_800));
-        assert_eq!(parse_iso_date("2000-01-01T01:00:00+01:00"), Some(946_684_800));
+        assert_eq!(
+            parse_iso_date("2000-01-01T00:00:00+00:00"),
+            Some(946_684_800)
+        );
+        assert_eq!(
+            parse_iso_date("2000-01-01T01:00:00+01:00"),
+            Some(946_684_800)
+        );
         assert_eq!(compact_count(869_675), "869 K");
         assert_eq!(compact_count(1_234_567), "1,2 M");
         assert_eq!(compact_count(2_000), "2 K");
         assert_eq!(relative_time(3 * 86400), "hace 3 días");
         assert_eq!(relative_time(40), "hace 1 minuto");
-        assert_eq!(avatar_url("https://yt3.ggpht.com/abc=s68-c-k-c0x00ffffff-no-rj"), "https://yt3.ggpht.com/abc=s176-c-k-c0x00ffffff-no-rj");
+        assert_eq!(
+            avatar_url("https://yt3.ggpht.com/abc=s68-c-k-c0x00ffffff-no-rj"),
+            "https://yt3.ggpht.com/abc=s176-c-k-c0x00ffffff-no-rj"
+        );
     }
 
     /// Suscripciones de la tele: un canal por pestaña, con el id en los
@@ -1735,7 +2186,14 @@ mod tests {
         let channels = subscribed_channels(&v).unwrap();
         assert_eq!(channels.len(), 1);
         assert_eq!(channels[0].id, "UCabcdefghijklmnopqrst_-");
-        assert_eq!((channels[0].name.as_str(), channels[0].avatar.as_str(), channels[0].fresh), ("Canal", "https://yt3.ggpht.com/a=s48", true));
+        assert_eq!(
+            (
+                channels[0].name.as_str(),
+                channels[0].avatar.as_str(),
+                channels[0].fresh
+            ),
+            ("Canal", "https://yt3.ggpht.com/a=s48", true)
+        );
     }
 
     /// Consultas reales a YouTube: `cargo test -- --ignored live_api --nocapture`.
@@ -1743,9 +2201,16 @@ mod tests {
     #[ignore = "consulta YouTube por internet"]
     fn live_api() {
         let s = search("lofi hip hop", SearchFilter::All).unwrap();
-        println!("búsqueda: {} resultados, continuación: {}", s.items.len(), s.continuation.is_some());
+        println!(
+            "búsqueda: {} resultados, continuación: {}",
+            s.items.len(),
+            s.continuation.is_some()
+        );
         for i in s.items.iter().take(6) {
-            println!("  {:?} {} | {} | {} | {} | {}", i.kind, i.id, i.title, i.channel, i.duration, i.meta);
+            println!(
+                "  {:?} {} | {} | {} | {} | {}",
+                i.kind, i.id, i.title, i.channel, i.duration, i.meta
+            );
         }
         assert!(s.items.iter().filter(|i| i.kind == Kind::Video).count() >= 5);
         let more = continuation(Endpoint::Search, s.continuation.as_deref().unwrap()).unwrap();
@@ -1754,27 +2219,59 @@ mod tests {
 
         let ch = browse("UCXuqSBlHAE6Xw-yeJA0Tunw", None).unwrap();
         let h = ch.header.clone().unwrap();
-        println!("canal: {} | {} | {} | pestañas {:?}", h.title, h.meta, h.avatar, ch.tabs.iter().map(|t| &t.title).collect::<Vec<_>>());
+        println!(
+            "canal: {} | {} | {} | pestañas {:?}",
+            h.title,
+            h.meta,
+            h.avatar,
+            ch.tabs.iter().map(|t| &t.title).collect::<Vec<_>>()
+        );
         let vids = browse("UCXuqSBlHAE6Xw-yeJA0Tunw", Some(&ch.tabs[0].params)).unwrap();
-        println!("vídeos del canal: {} (cont {})", vids.items.len(), vids.continuation.is_some());
+        println!(
+            "vídeos del canal: {} (cont {})",
+            vids.items.len(),
+            vids.continuation.is_some()
+        );
         for i in vids.items.iter().take(3) {
-            println!("  {} | {} | {} | {}", i.title, i.channel, i.duration, i.meta);
+            println!(
+                "  {} | {} | {} | {}",
+                i.title, i.channel, i.duration, i.meta
+            );
         }
         assert!(vids.items.len() >= 20);
 
         let found = search_channel("UCuAXFkgsw1L7xaCfnd5JJOw", "together").unwrap();
-        println!("en el canal: {} | {:?}", found.items.len(), found.items.first().map(|i| (&i.title, &i.channel)));
+        println!(
+            "en el canal: {} | {:?}",
+            found.items.len(),
+            found.items.first().map(|i| (&i.title, &i.channel))
+        );
         assert!(found.items.iter().any(|i| i.title.contains("Together")));
 
         let sh = shorts(None).unwrap();
-        println!("shorts: {} (cont {}) {:?}", sh.items.len(), sh.continuation.is_some(), sh.items.first().map(|i| (&i.title, &i.channel)));
+        println!(
+            "shorts: {} (cont {}) {:?}",
+            sh.items.len(),
+            sh.continuation.is_some(),
+            sh.items.first().map(|i| (&i.title, &i.channel))
+        );
         assert!(sh.items.len() >= 8 && sh.items.iter().filter(|i| i.title != "Short").count() >= 8);
 
         let w = watch("jNQXAC9IVRw").unwrap();
-        println!("vídeo: {} | {} ({}) {} | {} | {}", w.title, w.channel, w.channel_id, w.subscribers, w.views, w.date);
-        println!("relacionados: {} (cont {})", w.related.items.len(), w.related.continuation.is_some());
+        println!(
+            "vídeo: {} | {} ({}) {} | {} | {}",
+            w.title, w.channel, w.channel_id, w.subscribers, w.views, w.date
+        );
+        println!(
+            "relacionados: {} (cont {})",
+            w.related.items.len(),
+            w.related.continuation.is_some()
+        );
         for i in w.related.items.iter().take(3) {
-            println!("  {:?} {} | {} | {} | {}", i.kind, i.title, i.channel, i.duration, i.meta);
+            println!(
+                "  {:?} {} | {} | {} | {}",
+                i.kind, i.title, i.channel, i.duration, i.meta
+            );
         }
         assert!(w.related.items.len() >= 5);
 
@@ -1788,9 +2285,22 @@ mod tests {
             println!("{name}: {} elementos", p.items.len());
         }
         let pl = browse("VLPLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI", None).unwrap();
-        println!("lista: {:?} {} vídeos", pl.header.map(|h| h.title), pl.items.len());
-        assert_eq!(resolve("https://www.youtube.com/@LinusTechTips").unwrap(), Target::Channel("UCXuqSBlHAE6Xw-yeJA0Tunw".into()));
+        println!(
+            "lista: {:?} {} vídeos",
+            pl.header.map(|h| h.title),
+            pl.items.len()
+        );
+        assert_eq!(
+            resolve("https://www.youtube.com/@LinusTechTips").unwrap(),
+            Target::Channel("UCXuqSBlHAE6Xw-yeJA0Tunw".into())
+        );
         let feed = channel_feed("UCXuqSBlHAE6Xw-yeJA0Tunw").unwrap();
-        println!("rss: {} | {}", feed.len(), feed.first().map(|f| format!("{} {}", f.0.title, f.0.meta)).unwrap_or_default());
+        println!(
+            "rss: {} | {}",
+            feed.len(),
+            feed.first()
+                .map(|f| format!("{} {}", f.0.title, f.0.meta))
+                .unwrap_or_default()
+        );
     }
 }

@@ -86,7 +86,11 @@ pub fn preload(source: Source) {
         }
         let mut list = PRELOADED.lock().unwrap();
         if !list.iter().any(|p| p.url == s.source.url) {
-            list.push(Preloaded { url: s.source.url, data: Arc::new(data), size: s.source.size });
+            list.push(Preloaded {
+                url: s.source.url,
+                data: Arc::new(data),
+                size: s.source.size,
+            });
             if list.len() > PRELOADED_MAX {
                 list.remove(0);
             }
@@ -136,7 +140,13 @@ pub fn register(source: Source) -> String {
         });
     }
     let mut map = SOURCES.lock().unwrap();
-    map.insert(id, Entry { source, opened: Some(rx) });
+    map.insert(
+        id,
+        Entry {
+            source,
+            opened: Some(rx),
+        },
+    );
     // mpv abre cada flujo al cargar el vídeo: basta con los últimos.
     while map.len() > 16 {
         map.pop_first();
@@ -222,7 +232,11 @@ fn write_playlist(path: &std::path::Path, text: &str) -> Option<()> {
 fn create_playlist_dir() -> Option<std::path::PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
     let dir = playlist_dir();
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).ok()?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .ok()?;
     Some(dir)
 }
 
@@ -313,10 +327,19 @@ enum Head {
 }
 
 fn head_seq(url: &str) -> Head {
-    let request = agent().head(url).config().http_status_as_error(false).build();
-    let Ok(resp) = request.call() else { return Head::Unreachable };
+    let request = agent()
+        .head(url)
+        .config()
+        .http_status_as_error(false)
+        .build();
+    let Ok(resp) = request.call() else {
+        return Head::Unreachable;
+    };
     // Aunque responda con un error, la cabecera suele venir.
-    let seq = resp.headers().get("x-head-seqnum").and_then(|v| v.to_str().ok()?.trim().parse().ok());
+    let seq = resp
+        .headers()
+        .get("x-head-seqnum")
+        .and_then(|v| v.to_str().ok()?.trim().parse().ok());
     match seq {
         Some(n) => Head::Seq(n),
         None if resp.status().is_server_error() => Head::Unreachable,
@@ -347,7 +370,9 @@ impl LiveList {
     /// Cambia el enlace caducado por otro (en toda la lista, para poder
     /// retroceder).
     fn renew(&mut self) -> bool {
-        let Some(url) = self.source.renew.as_ref().and_then(|r| r(&self.source.url)) else { return false };
+        let Some(url) = self.source.renew.as_ref().and_then(|r| r(&self.source.url)) else {
+            return false;
+        };
         if !matches!(head_seq(&url), Head::Seq(_)) {
             return false;
         }
@@ -360,9 +385,16 @@ impl LiveList {
 /// `seconds` segundos) para verlo desde `at` segundos de su línea temporal,
 /// o en vivo. Devuelve las listas para mpv (vídeo y audio). Hace una
 /// petición a YouTube: no llamarla en el hilo de la interfaz.
-pub fn live(video: Source, audio: Option<Source>, seconds: f64, at: Option<f64>) -> Option<(Live, String, Option<String>)> {
+pub fn live(
+    video: Source,
+    audio: Option<Source>,
+    seconds: f64,
+    at: Option<f64>,
+) -> Option<(Live, String, Option<String>)> {
     let seconds = if seconds > 0.0 { seconds } else { 5.0 };
-    let Head::Seq(head) = head_seq(&video.url) else { return None };
+    let Head::Seq(head) = head_seq(&video.url) else {
+        return None;
+    };
     let first = head.saturating_sub((DVR / seconds) as u64);
     let window = match at {
         Some(t) => (first + (t.max(0.0) / seconds) as u64).min(head.saturating_sub(1)),
@@ -375,11 +407,17 @@ pub fn live(video: Source, audio: Option<Source>, seconds: f64, at: Option<f64>)
     let mut lists: Vec<LiveList> = Vec::new();
     for (name, source) in [("video", Some(video)), ("audio", audio)] {
         let Some(source) = source else { continue };
-        let list = LiveList { source, path: dir.join(format!("directo-{n}-{name}.m3u8")) };
+        let list = LiveList {
+            source,
+            path: dir.join(format!("directo-{n}-{name}.m3u8")),
+        };
         list.write(seconds, window, head, false)?;
         lists.push(list);
     }
-    let paths: Vec<String> = lists.iter().map(|l| l.path.to_string_lossy().into_owned()).collect();
+    let paths: Vec<String> = lists
+        .iter()
+        .map(|l| l.path.to_string_lossy().into_owned())
+        .collect();
     let live = Live {
         stop: Arc::new(AtomicBool::new(false)),
         head: Arc::new(AtomicU64::new(head)),
@@ -448,18 +486,33 @@ pub fn clear_playlists() {
 
 impl Stream {
     fn new(source: Source) -> Self {
-        Stream { source, pos: 0, end: 0, body: None, refused: false, mem: None, renewed: None, started: false, lost: false }
+        Stream {
+            source,
+            pos: 0,
+            end: 0,
+            body: None,
+            refused: false,
+            mem: None,
+            renewed: None,
+            started: false,
+            lost: false,
+        }
     }
 
     /// YouTube rechaza a veces unos enlaces, también a mitad del vídeo: con
     /// otro del mismo formato se sigue en el mismo punto sin que se note.
     fn renew(&mut self) -> bool {
-        let times = self.renewed.filter(|(_, at)| at.elapsed() < Duration::from_secs(600)).map_or(0, |(n, _)| n);
+        let times = self
+            .renewed
+            .filter(|(_, at)| at.elapsed() < Duration::from_secs(600))
+            .map_or(0, |(n, _)| n);
         if times >= 3 {
             return false;
         }
         self.renewed = Some((times + 1, Instant::now()));
-        let Some(url) = self.source.renew.as_ref().and_then(|r| r(&self.source.url)) else { return false };
+        let Some(url) = self.source.renew.as_ref().and_then(|r| r(&self.source.url)) else {
+            return false;
+        };
         crate::dbg_log("enlace rechazado: se sigue con otro");
         self.source.url = url;
         self.refused = false;
@@ -477,7 +530,9 @@ impl Stream {
             Some(size) => (self.pos + len).min(size),
             None => self.pos + len,
         };
-        let mut req = agent().get(&self.source.url).header("Range", &format!("bytes={}-{}", self.pos, end - 1));
+        let mut req = agent()
+            .get(&self.source.url)
+            .header("Range", &format!("bytes={}-{}", self.pos, end - 1));
         for (k, v) in &self.source.headers {
             req = req.header(k.as_str(), v.as_str());
         }
@@ -489,7 +544,12 @@ impl Stream {
                 Ok(r) => r.status().as_u16().to_string(),
                 Err(e) => e.to_string(),
             };
-            crate::dbg_log(&format!("trozo itag {itag} {}-{}: {what} en {} ms", self.pos, end - 1, t0.elapsed().as_millis()));
+            crate::dbg_log(&format!(
+                "trozo itag {itag} {}-{}: {what} en {} ms",
+                self.pos,
+                end - 1,
+                t0.elapsed().as_millis()
+            ));
         }
         let resp = result.map_err(|e| {
             if let ureq::Error::StatusCode(code) = e {
@@ -501,7 +561,10 @@ impl Stream {
         })?;
         if self.source.size.is_none() {
             // «Content-Range: bytes 0-999/12345»
-            let total = resp.headers().get("Content-Range").and_then(|v| v.to_str().ok()?.rsplit('/').next()?.parse().ok());
+            let total = resp
+                .headers()
+                .get("Content-Range")
+                .and_then(|v| v.to_str().ok()?.rsplit('/').next()?.parse().ok());
             self.source.size = total;
         }
         self.end = self.source.size.map_or(end, |s| end.min(s));
@@ -515,7 +578,11 @@ impl Stream {
         let (since, times) = failing.get_or_insert((Instant::now(), 0));
         *times += 1;
         let pause = Duration::from_millis(300 * (*times).min(7) as u64);
-        let patience = if self.started { PATIENCE } else { PATIENCE_OPENING };
+        let patience = if self.started {
+            PATIENCE
+        } else {
+            PATIENCE_OPENING
+        };
         if since.elapsed() + pause > patience {
             return false;
         }
@@ -550,7 +617,12 @@ impl Stream {
             if self.source.size.is_some_and(|s| self.pos >= s) {
                 return 0;
             }
-            if let Some(rest) = self.mem.as_ref().and_then(|m| m.get(self.pos as usize..)).filter(|r| !r.is_empty()) {
+            if let Some(rest) = self
+                .mem
+                .as_ref()
+                .and_then(|m| m.get(self.pos as usize..))
+                .filter(|r| !r.is_empty())
+            {
                 let n = buf.len().min(rest.len());
                 buf[..n].copy_from_slice(&rest[..n]);
                 self.pos += n as u64;
@@ -620,13 +692,26 @@ type OpenFn = unsafe extern "C" fn(*mut c_void, *mut c_char, *mut StreamCbInfo) 
 
 #[link(name = "mpv")]
 extern "C" {
-    fn mpv_stream_cb_add_ro(ctx: *mut mpv_handle, protocol: *const c_char, user_data: *mut c_void, open_fn: OpenFn) -> c_int;
+    fn mpv_stream_cb_add_ro(
+        ctx: *mut mpv_handle,
+        protocol: *const c_char,
+        user_data: *mut c_void,
+        open_fn: OpenFn,
+    ) -> c_int;
 }
 
 unsafe extern "C" fn open_cb(_: *mut c_void, uri: *mut c_char, info: *mut StreamCbInfo) -> c_int {
     let uri = CStr::from_ptr(uri).to_string_lossy();
-    let id = uri.strip_prefix("ytc://").and_then(|s| s.parse::<u64>().ok());
-    let entry = id.and_then(|id| SOURCES.lock().unwrap().get_mut(&id).map(|e| (e.source.clone(), e.opened.take())));
+    let id = uri
+        .strip_prefix("ytc://")
+        .and_then(|s| s.parse::<u64>().ok());
+    let entry = id.and_then(|id| {
+        SOURCES
+            .lock()
+            .unwrap()
+            .get_mut(&id)
+            .map(|e| (e.source.clone(), e.opened.take()))
+    });
     let Some((source, opened)) = entry else {
         return MPV_ERROR_LOADING_FAILED;
     };
@@ -634,7 +719,10 @@ unsafe extern "C" fn open_cb(_: *mut c_void, uri: *mut c_char, info: *mut Stream
     let stream = opened
         .and_then(|rx| rx.recv_timeout(Duration::from_secs(8)).ok())
         .unwrap_or_else(|| Stream::new(source));
-    let cookie = Box::new(Cookie { cancelled: AtomicBool::new(false), stream: Mutex::new(stream) });
+    let cookie = Box::new(Cookie {
+        cancelled: AtomicBool::new(false),
+        stream: Mutex::new(stream),
+    });
     let info = &mut *info;
     info.cookie = Box::into_raw(cookie) as *mut c_void;
     info.read_fn = Some(read_cb);
@@ -699,7 +787,9 @@ unsafe extern "C" fn close_cb(cookie: *mut c_void) {
 }
 
 unsafe extern "C" fn cancel_cb(cookie: *mut c_void) {
-    (*(cookie as *const Cookie)).cancelled.store(true, Ordering::Relaxed);
+    (*(cookie as *const Cookie))
+        .cancelled
+        .store(true, Ordering::Relaxed);
 }
 
 /// Da de alta el protocolo `ytc://` en mpv.
@@ -724,7 +814,11 @@ mod tests {
         std::thread::spawn(move || {
             for mut conn in listener.incoming().flatten() {
                 let (mut path, mut from, mut to) = (String::new(), 0, 0);
-                for line in BufReader::new(conn.try_clone().unwrap()).lines().map_while(Result::ok).take_while(|l| !l.is_empty()) {
+                for line in BufReader::new(conn.try_clone().unwrap())
+                    .lines()
+                    .map_while(Result::ok)
+                    .take_while(|l| !l.is_empty())
+                {
                     if let Some(p) = line.strip_prefix("GET ") {
                         path = p.split(' ').next().unwrap().to_string();
                     } else if let Some(r) = line.to_lowercase().strip_prefix("range: bytes=") {
@@ -733,12 +827,16 @@ mod tests {
                     }
                 }
                 if path == "/viejo" && from >= limit {
-                    let _ = conn.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    let _ = conn.write_all(
+                        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
                     continue;
                 }
                 let body = &data[from..(to + 1).min(data.len())];
                 let head = format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-                let _ = conn.write_all(head.as_bytes()).and_then(|_| conn.write_all(body));
+                let _ = conn
+                    .write_all(head.as_bytes())
+                    .and_then(|_| conn.write_all(body));
             }
         });
         port
@@ -746,12 +844,22 @@ mod tests {
 
     #[test]
     fn refused_link_renewed_midway() {
-        let data: Arc<Vec<u8>> = Arc::new((0..CHUNK as usize + 300_000).map(|i| (i % 251) as u8).collect());
+        let data: Arc<Vec<u8>> = Arc::new(
+            (0..CHUNK as usize + 300_000)
+                .map(|i| (i % 251) as u8)
+                .collect(),
+        );
         let port = serve(data.clone(), CHUNK as usize);
         let read_all = |renew: Option<Renew>| {
             let url = format!("http://127.0.0.1:{port}/viejo");
-            let mut s = Stream::new(Source { url, headers: Vec::new(), size: Some(data.len() as u64), renew });
-            let (mut out, mut buf, cancelled) = (Vec::new(), vec![0; 1 << 16], AtomicBool::new(false));
+            let mut s = Stream::new(Source {
+                url,
+                headers: Vec::new(),
+                size: Some(data.len() as u64),
+                renew,
+            });
+            let (mut out, mut buf, cancelled) =
+                (Vec::new(), vec![0; 1 << 16], AtomicBool::new(false));
             loop {
                 match s.read(&mut buf, &cancelled) {
                     0 => return Some(out),
@@ -761,7 +869,9 @@ mod tests {
             }
         };
         let good = format!("http://127.0.0.1:{port}/nuevo");
-        assert!(read_all(Some(Arc::new(move |_| Some(good.clone())))).is_some_and(|out| out == **data));
+        assert!(
+            read_all(Some(Arc::new(move |_| Some(good.clone())))).is_some_and(|out| out == **data)
+        );
         // Sin enlace nuevo, o si también lo rechazan, falla en vez de repetir sin fin.
         assert!(read_all(None).is_none());
         assert!(read_all(Some(Arc::new(|old| Some(old.to_string())))).is_none());
@@ -775,8 +885,18 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for (i, mut conn) in listener.incoming().flatten().enumerate() {
-                let lines = BufReader::new(conn.try_clone().unwrap()).lines().map_while(Result::ok).take_while(|l| !l.is_empty());
-                let range = lines.filter_map(|l| l.to_lowercase().strip_prefix("range: bytes=").map(str::to_string)).last().unwrap();
+                let lines = BufReader::new(conn.try_clone().unwrap())
+                    .lines()
+                    .map_while(Result::ok)
+                    .take_while(|l| !l.is_empty());
+                let range = lines
+                    .filter_map(|l| {
+                        l.to_lowercase()
+                            .strip_prefix("range: bytes=")
+                            .map(str::to_string)
+                    })
+                    .last()
+                    .unwrap();
                 let from: usize = range.split('-').next().unwrap().parse().unwrap();
                 // La primera respuesta se queda a medias y las cuatro siguientes no llegan.
                 let (total, sent) = (1000 - from, if i == 0 { 400 } else { 1000 - from });
@@ -784,10 +904,17 @@ mod tests {
                     continue;
                 }
                 let head = format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n");
-                let _ = conn.write_all(head.as_bytes()).and_then(|_| conn.write_all(&vec![7; sent]));
+                let _ = conn
+                    .write_all(head.as_bytes())
+                    .and_then(|_| conn.write_all(&vec![7; sent]));
             }
         });
-        let mut s = Stream::new(Source { url: format!("http://127.0.0.1:{port}/"), headers: Vec::new(), size: Some(1000), renew: None });
+        let mut s = Stream::new(Source {
+            url: format!("http://127.0.0.1:{port}/"),
+            headers: Vec::new(),
+            size: Some(1000),
+            renew: None,
+        });
         let (mut total, mut buf, cancelled) = (0, vec![0; 256], AtomicBool::new(false));
         loop {
             match s.read(&mut buf, &cancelled) {
@@ -811,14 +938,26 @@ mod tests {
         std::thread::spawn(move || {
             let mut old = 0;
             for mut conn in listener.incoming().flatten() {
-                let first = BufReader::new(conn.try_clone().unwrap()).lines().map_while(Result::ok).take_while(|l| !l.is_empty()).next().unwrap();
+                let first = BufReader::new(conn.try_clone().unwrap())
+                    .lines()
+                    .map_while(Result::ok)
+                    .take_while(|l| !l.is_empty())
+                    .next()
+                    .unwrap();
                 let reply = if first.contains("/nuevo") {
                     "200 OK\r\nX-Head-Seqnum: 20".to_string()
                 } else {
                     old += 1;
-                    if old <= 2 { format!("200 OK\r\nX-Head-Seqnum: {}", 9 + old) } else { "403 Forbidden".into() }
+                    if old <= 2 {
+                        format!("200 OK\r\nX-Head-Seqnum: {}", 9 + old)
+                    } else {
+                        "403 Forbidden".into()
+                    }
                 };
-                let _ = conn.write_all(format!("HTTP/1.1 {reply}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
+                let _ = conn.write_all(
+                    format!("HTTP/1.1 {reply}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .as_bytes(),
+                );
             }
         });
         let new = format!("http://127.0.0.1:{port}/nuevo?a=1");
@@ -841,7 +980,10 @@ mod tests {
         };
         assert!(!text.contains("/viejo") && !text.contains("ENDLIST") && !live.ended());
         for sq in 0..=20 {
-            assert!(text.contains(&format!("{new}&sq={sq}\n")), "falta el trozo {sq}");
+            assert!(
+                text.contains(&format!("{new}&sq={sq}\n")),
+                "falta el trozo {sq}"
+            );
         }
         drop(live);
     }
@@ -852,15 +994,21 @@ mod tests {
     fn chunked_read() {
         use ureq::config::IpFamily;
         let urls = std::fs::read_to_string(std::env::var("YTMPV_TEST_URLS").unwrap()).unwrap();
-        for (label, fam) in [("cualquiera", IpFamily::Any), ("IPv4", IpFamily::Ipv4Only), ("IPv6", IpFamily::Ipv6Only)] {
+        for (label, fam) in [
+            ("cualquiera", IpFamily::Any),
+            ("IPv4", IpFamily::Ipv4Only),
+            ("IPv6", IpFamily::Ipv6Only),
+        ] {
             let a: ureq::Agent = ureq::Agent::config_builder().ip_family(fam).build().into();
             let codes: Vec<String> = urls
                 .lines()
-                .map(|u| match a.get(u).header("Range", "bytes=0-262143").call() {
-                    Ok(r) => r.status().as_u16().to_string(),
-                    Err(ureq::Error::StatusCode(c)) => c.to_string(),
-                    Err(e) => format!("{e}").chars().take(20).collect(),
-                })
+                .map(
+                    |u| match a.get(u).header("Range", "bytes=0-262143").call() {
+                        Ok(r) => r.status().as_u16().to_string(),
+                        Err(ureq::Error::StatusCode(c)) => c.to_string(),
+                        Err(e) => format!("{e}").chars().take(20).collect(),
+                    },
+                )
                 .collect();
             println!("{label}: {}", codes.join(" "));
         }

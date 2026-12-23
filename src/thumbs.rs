@@ -86,7 +86,10 @@ fn loader() -> &'static Loader {
                 }
             });
         }
-        Loader { tx: Mutex::new(tx), cache: Mutex::default() }
+        Loader {
+            tx: Mutex::new(tx),
+            cache: Mutex::default(),
+        }
     })
 }
 
@@ -106,7 +109,9 @@ fn bytes(url: &str) -> Option<Arc<Vec<u8>>> {
         c.order.push_back(url.to_string());
         c.bytes += data.len();
         while c.bytes > CACHE_BYTES {
-            let Some(old) = c.order.pop_front() else { break };
+            let Some(old) = c.order.pop_front() else {
+                break;
+            };
             if let Some(d) = c.data.remove(&old) {
                 c.bytes -= d.len();
             }
@@ -125,9 +130,17 @@ fn decode(data: &[u8], shape: Shape) -> Option<Pixels> {
     }
     let (w, h) = (img.width(), img.height());
     Some(if img.color().has_alpha() {
-        Pixels::Rgba(SharedPixelBuffer::clone_from_slice(img.to_rgba8().as_raw(), w, h))
+        Pixels::Rgba(SharedPixelBuffer::clone_from_slice(
+            img.to_rgba8().as_raw(),
+            w,
+            h,
+        ))
     } else {
-        Pixels::Rgb(SharedPixelBuffer::clone_from_slice(img.to_rgb8().as_raw(), w, h))
+        Pixels::Rgb(SharedPixelBuffer::clone_from_slice(
+            img.to_rgb8().as_raw(),
+            w,
+            h,
+        ))
     })
 }
 
@@ -142,7 +155,11 @@ fn widen(img: DynamicImage) -> DynamicImage {
     } else {
         // Franjas negras: columnas enteras casi negras en los dos lados.
         let rgb = img.to_rgb8();
-        let dark = |x: u32| (0..h).step_by(3).all(|y| rgb.get_pixel(x, y).0.iter().all(|&c| c < 24));
+        let dark = |x: u32| {
+            (0..h)
+                .step_by(3)
+                .all(|y| rgb.get_pixel(x, y).0.iter().all(|&c| c < 24))
+        };
         let left = (0..w / 2).find(|&x| !dark(x)).unwrap_or(0);
         let right = (w / 2..w).rev().find(|&x| !dark(x)).map_or(w, |x| x + 1);
         let inner = right.saturating_sub(left);
@@ -163,25 +180,44 @@ fn widen(img: DynamicImage) -> DynamicImage {
         .resize_exact(width, height, FilterType::Triangle)
         .brighten(-40)
         .to_rgb8();
-    let front = content.resize(width, height, FilterType::Triangle).to_rgb8();
-    image::imageops::overlay(&mut out, &front, ((width - front.width()) / 2).into(), ((height - front.height()) / 2).into());
+    let front = content
+        .resize(width, height, FilterType::Triangle)
+        .to_rgb8();
+    image::imageops::overlay(
+        &mut out,
+        &front,
+        ((width - front.width()) / 2).into(),
+        ((height - front.height()) / 2).into(),
+    );
     DynamicImage::ImageRgb8(out)
 }
 
 /// Pide una imagen; `done` se llama desde otro hilo si se obtiene y todavía
 /// interesa (`wanted`: no se ha salido de la página ni quedado lejos).
-pub fn request(url: &str, wanted: impl Fn() -> bool + Send + 'static, done: impl FnOnce(Pixels) + Send + 'static) {
+pub fn request(
+    url: &str,
+    wanted: impl Fn() -> bool + Send + 'static,
+    done: impl FnOnce(Pixels) + Send + 'static,
+) {
     send(url, Shape::Plain, Box::new(wanted), if_some(done));
 }
 
 /// Como `request`, para una tarjeta apaisada (ver `widen`).
-pub fn request_wide(url: &str, wanted: impl Fn() -> bool + Send + 'static, done: impl FnOnce(Pixels) + Send + 'static) {
+pub fn request_wide(
+    url: &str,
+    wanted: impl Fn() -> bool + Send + 'static,
+    done: impl FnOnce(Pixels) + Send + 'static,
+) {
     send(url, Shape::Wide, Box::new(wanted), if_some(done));
 }
 
 /// Una hoja de storyboard entera, sin reducir: sus fotogramas se recortan al
 /// mostrarlos (ver `seek_hover`). También avisa si falla.
-pub fn request_sheet(url: &str, wanted: impl Fn() -> bool + Send + 'static, done: impl FnOnce(Option<Pixels>) + Send + 'static) {
+pub fn request_sheet(
+    url: &str,
+    wanted: impl Fn() -> bool + Send + 'static,
+    done: impl FnOnce(Option<Pixels>) + Send + 'static,
+) {
     send(url, Shape::Sheet, Box::new(wanted), Box::new(done));
 }
 
@@ -197,7 +233,12 @@ fn send(url: &str, shape: Shape, wanted: Wanted, done: Done) {
     if url.is_empty() {
         return;
     }
-    let _ = loader().tx.lock().unwrap().send(Job { url: url.to_string(), shape, wanted, done });
+    let _ = loader().tx.lock().unwrap().send(Job {
+        url: url.to_string(),
+        shape,
+        wanted,
+        done,
+    });
 }
 
 #[cfg(test)]
@@ -212,7 +253,10 @@ mod tests {
         let out = widen(vertical);
         assert_eq!((out.width(), out.height()), (480, 270));
         // El centro, la imagen; los lados, su color más oscuro.
-        let (c, side) = (out.to_rgb8().get_pixel(240, 135).0, out.to_rgb8().get_pixel(10, 135).0);
+        let (c, side) = (
+            out.to_rgb8().get_pixel(240, 135).0,
+            out.to_rgb8().get_pixel(10, 135).0,
+        );
         assert_eq!(c, [200, 40, 40]);
         assert!(side[0] < 200 && side[0] > 100, "{side:?}");
 

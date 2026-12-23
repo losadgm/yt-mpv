@@ -5,11 +5,16 @@ use std::path::{Path, PathBuf};
 use serde::{de::DeserializeOwned, Serialize};
 
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/"))
 }
 
 fn xdg(var: &str, default: &str) -> PathBuf {
-    std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(default))
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home().join(default))
 }
 
 pub fn config_home() -> PathBuf {
@@ -41,17 +46,26 @@ pub fn app_cache_dir() -> PathBuf {
 const APP: &str = "yt-mpv";
 
 pub fn now_unix() -> i64 {
-    std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64)
+    std::time::UNIX_EPOCH
+        .elapsed()
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 /// Tiempo desde que se escribió el archivo (None si no existe).
 pub fn file_age(path: &Path) -> Option<std::time::Duration> {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok()?.elapsed().ok()
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()?
+        .elapsed()
+        .ok()
 }
 
 /// Lee un archivo JSON; si falta o no es válido, el valor por defecto.
 pub fn load_json<T: DeserializeOwned + Default>(path: &Path) -> T {
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
 
 /// Guarda un archivo JSON sin dejarlo a medias si algo falla.
@@ -82,7 +96,10 @@ pub fn percent_decode(s: &str) -> Vec<u8> {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' {
-            if let Some(v) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) {
+            if let Some(v) = s
+                .get(i + 1..i + 3)
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+            {
                 out.push(v);
                 i += 3;
                 continue;
@@ -100,5 +117,9 @@ pub fn url_param<'a>(url: &'a str, name: &str) -> Option<&'a str> {
 }
 
 pub fn query_param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
-    query.split('#').next()?.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='))
+    query
+        .split('#')
+        .next()?
+        .split('&')
+        .find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='))
 }

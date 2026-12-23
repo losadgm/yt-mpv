@@ -90,7 +90,8 @@ struct mpv_render_param {
     data: *mut c_void,
 }
 
-pub type GetProcAddressFn = unsafe extern "C" fn(ctx: *mut c_void, name: *const c_char) -> *mut c_void;
+pub type GetProcAddressFn =
+    unsafe extern "C" fn(ctx: *mut c_void, name: *const c_char) -> *mut c_void;
 
 #[repr(C)]
 struct mpv_opengl_init_params {
@@ -113,13 +114,40 @@ extern "C" {
     fn mpv_create() -> *mut mpv_handle;
     fn mpv_initialize(ctx: *mut mpv_handle) -> c_int;
     fn mpv_terminate_destroy(ctx: *mut mpv_handle);
-    fn mpv_set_option_string(ctx: *mut mpv_handle, name: *const c_char, data: *const c_char) -> c_int;
-    fn mpv_set_property_string(ctx: *mut mpv_handle, name: *const c_char, data: *const c_char) -> c_int;
-    fn mpv_set_property(ctx: *mut mpv_handle, name: *const c_char, format: c_int, data: *mut c_void) -> c_int;
-    fn mpv_get_property(ctx: *mut mpv_handle, name: *const c_char, format: c_int, data: *mut c_void) -> c_int;
+    fn mpv_set_option_string(
+        ctx: *mut mpv_handle,
+        name: *const c_char,
+        data: *const c_char,
+    ) -> c_int;
+    fn mpv_set_property_string(
+        ctx: *mut mpv_handle,
+        name: *const c_char,
+        data: *const c_char,
+    ) -> c_int;
+    fn mpv_set_property(
+        ctx: *mut mpv_handle,
+        name: *const c_char,
+        format: c_int,
+        data: *mut c_void,
+    ) -> c_int;
+    fn mpv_get_property(
+        ctx: *mut mpv_handle,
+        name: *const c_char,
+        format: c_int,
+        data: *mut c_void,
+    ) -> c_int;
     fn mpv_command(ctx: *mut mpv_handle, args: *mut *const c_char) -> c_int;
-    fn mpv_command_async(ctx: *mut mpv_handle, reply_userdata: u64, args: *mut *const c_char) -> c_int;
-    fn mpv_observe_property(ctx: *mut mpv_handle, reply_userdata: u64, name: *const c_char, format: c_int) -> c_int;
+    fn mpv_command_async(
+        ctx: *mut mpv_handle,
+        reply_userdata: u64,
+        args: *mut *const c_char,
+    ) -> c_int;
+    fn mpv_observe_property(
+        ctx: *mut mpv_handle,
+        reply_userdata: u64,
+        name: *const c_char,
+        format: c_int,
+    ) -> c_int;
     fn mpv_wait_event(ctx: *mut mpv_handle, timeout: c_double) -> *mut mpv_event;
     fn mpv_set_wakeup_callback(ctx: *mut mpv_handle, cb: Option<Callback>, d: *mut c_void);
     fn mpv_request_log_messages(ctx: *mut mpv_handle, min_level: *const c_char) -> c_int;
@@ -131,15 +159,26 @@ extern "C" {
         mpv: *mut mpv_handle,
         params: *mut mpv_render_param,
     ) -> c_int;
-    fn mpv_render_context_set_update_callback(ctx: *mut mpv_render_context, cb: Option<Callback>, d: *mut c_void);
+    fn mpv_render_context_set_update_callback(
+        ctx: *mut mpv_render_context,
+        cb: Option<Callback>,
+        d: *mut c_void,
+    );
     fn mpv_render_context_update(ctx: *mut mpv_render_context) -> u64;
-    fn mpv_render_context_render(ctx: *mut mpv_render_context, params: *mut mpv_render_param) -> c_int;
+    fn mpv_render_context_render(
+        ctx: *mut mpv_render_context,
+        params: *mut mpv_render_param,
+    ) -> c_int;
     fn mpv_render_context_report_swap(ctx: *mut mpv_render_context);
     fn mpv_render_context_free(ctx: *mut mpv_render_context);
 }
 
 pub fn error_string(code: i32) -> String {
-    unsafe { CStr::from_ptr(mpv_error_string(code)).to_string_lossy().into_owned() }
+    unsafe {
+        CStr::from_ptr(mpv_error_string(code))
+            .to_string_lossy()
+            .into_owned()
+    }
 }
 
 fn check(code: c_int) -> Result<(), String> {
@@ -187,13 +226,23 @@ pub enum Event {
     Shutdown,
     StartFile,
     FileLoaded,
-    EndFile { reason: i32, error: i32 },
+    EndFile {
+        reason: i32,
+        error: i32,
+    },
     Idle,
     VideoReconfig,
     Seek,
     PlaybackRestart,
-    PropertyChange { id: u64, value: PropValue },
-    Log { prefix: String, level: String, text: String },
+    PropertyChange {
+        id: u64,
+        value: PropValue,
+    },
+    Log {
+        prefix: String,
+        level: String,
+        text: String,
+    },
     Other,
 }
 
@@ -251,33 +300,68 @@ impl Mpv {
     pub fn set_flag(&self, name: &str, value: bool) -> Result<(), String> {
         let n = cstr(name);
         let mut v: c_int = value as c_int;
-        check(unsafe { mpv_set_property(self.ctx, n.as_ptr(), FORMAT_FLAG, &mut v as *mut _ as *mut c_void) })
+        check(unsafe {
+            mpv_set_property(
+                self.ctx,
+                n.as_ptr(),
+                FORMAT_FLAG,
+                &mut v as *mut _ as *mut c_void,
+            )
+        })
     }
 
     pub fn set_double(&self, name: &str, value: f64) -> Result<(), String> {
         let n = cstr(name);
         let mut v: f64 = value;
-        check(unsafe { mpv_set_property(self.ctx, n.as_ptr(), FORMAT_DOUBLE, &mut v as *mut _ as *mut c_void) })
+        check(unsafe {
+            mpv_set_property(
+                self.ctx,
+                n.as_ptr(),
+                FORMAT_DOUBLE,
+                &mut v as *mut _ as *mut c_void,
+            )
+        })
     }
 
     pub fn get_double(&self, name: &str) -> Option<f64> {
         let n = cstr(name);
         let mut v: f64 = 0.0;
-        let r = unsafe { mpv_get_property(self.ctx, n.as_ptr(), FORMAT_DOUBLE, &mut v as *mut _ as *mut c_void) };
+        let r = unsafe {
+            mpv_get_property(
+                self.ctx,
+                n.as_ptr(),
+                FORMAT_DOUBLE,
+                &mut v as *mut _ as *mut c_void,
+            )
+        };
         (r >= 0).then_some(v)
     }
 
     pub fn get_flag(&self, name: &str) -> Option<bool> {
         let n = cstr(name);
         let mut v: c_int = 0;
-        let r = unsafe { mpv_get_property(self.ctx, n.as_ptr(), FORMAT_FLAG, &mut v as *mut _ as *mut c_void) };
+        let r = unsafe {
+            mpv_get_property(
+                self.ctx,
+                n.as_ptr(),
+                FORMAT_FLAG,
+                &mut v as *mut _ as *mut c_void,
+            )
+        };
         (r >= 0).then_some(v != 0)
     }
 
     pub fn get_string(&self, name: &str) -> Option<String> {
         let n = cstr(name);
         let mut v: *mut c_char = ptr::null_mut();
-        let r = unsafe { mpv_get_property(self.ctx, n.as_ptr(), FORMAT_STRING, &mut v as *mut _ as *mut c_void) };
+        let r = unsafe {
+            mpv_get_property(
+                self.ctx,
+                n.as_ptr(),
+                FORMAT_STRING,
+                &mut v as *mut _ as *mut c_void,
+            )
+        };
         if r < 0 || v.is_null() {
             return None;
         }
@@ -319,7 +403,10 @@ impl Mpv {
             EVENT_PLAYBACK_RESTART => Event::PlaybackRestart,
             EVENT_END_FILE => {
                 let d = unsafe { &*(ev.data as *const mpv_event_end_file) };
-                Event::EndFile { reason: d.reason, error: d.error }
+                Event::EndFile {
+                    reason: d.reason,
+                    error: d.error,
+                }
             }
             EVENT_LOG_MESSAGE => {
                 let d = unsafe { &*(ev.data as *const mpv_event_log_message) };
@@ -330,7 +417,11 @@ impl Mpv {
                         unsafe { CStr::from_ptr(p).to_string_lossy().trim_end().to_string() }
                     }
                 };
-                Event::Log { prefix: s(d.prefix), level: s(d.level), text: s(d.text) }
+                Event::Log {
+                    prefix: s(d.prefix),
+                    level: s(d.level),
+                    text: s(d.text),
+                }
             }
             EVENT_PROPERTY_CHANGE => {
                 let p = unsafe { &*(ev.data as *const mpv_event_property) };
@@ -354,7 +445,10 @@ impl Mpv {
                         }
                     }
                 };
-                Event::PropertyChange { id: ev.reply_userdata, value }
+                Event::PropertyChange {
+                    id: ev.reply_userdata,
+                    value,
+                }
             }
             _ => Event::Other,
         };
@@ -399,25 +493,47 @@ impl RenderContext {
         display: NativeDisplay,
     ) -> Result<Self, String> {
         let api = cstr("opengl");
-        let mut init = mpv_opengl_init_params { get_proc_address: Some(get_proc_address), get_proc_address_ctx: ptr::null_mut() };
+        let mut init = mpv_opengl_init_params {
+            get_proc_address: Some(get_proc_address),
+            get_proc_address_ctx: ptr::null_mut(),
+        };
         let mut params = vec![
-            mpv_render_param { type_: RENDER_PARAM_API_TYPE, data: api.as_ptr() as *mut c_void },
-            mpv_render_param { type_: RENDER_PARAM_OPENGL_INIT_PARAMS, data: &mut init as *mut _ as *mut c_void },
+            mpv_render_param {
+                type_: RENDER_PARAM_API_TYPE,
+                data: api.as_ptr() as *mut c_void,
+            },
+            mpv_render_param {
+                type_: RENDER_PARAM_OPENGL_INIT_PARAMS,
+                data: &mut init as *mut _ as *mut c_void,
+            },
         ];
         match display {
-            NativeDisplay::X11(d) if !d.is_null() => {
-                params.push(mpv_render_param { type_: RENDER_PARAM_X11_DISPLAY, data: d })
-            }
-            NativeDisplay::Wayland(d) if !d.is_null() => {
-                params.push(mpv_render_param { type_: RENDER_PARAM_WL_DISPLAY, data: d })
-            }
+            NativeDisplay::X11(d) if !d.is_null() => params.push(mpv_render_param {
+                type_: RENDER_PARAM_X11_DISPLAY,
+                data: d,
+            }),
+            NativeDisplay::Wayland(d) if !d.is_null() => params.push(mpv_render_param {
+                type_: RENDER_PARAM_WL_DISPLAY,
+                data: d,
+            }),
             _ => {}
         }
-        params.push(mpv_render_param { type_: RENDER_PARAM_INVALID, data: ptr::null_mut() });
+        params.push(mpv_render_param {
+            type_: RENDER_PARAM_INVALID,
+            data: ptr::null_mut(),
+        });
 
         let mut ctx: *mut mpv_render_context = ptr::null_mut();
-        check(mpv_render_context_create(&mut ctx, mpv.raw(), params.as_mut_ptr()))?;
-        Ok(Self { ctx, update_cb: None, _mpv: mpv })
+        check(mpv_render_context_create(
+            &mut ctx,
+            mpv.raw(),
+            params.as_mut_ptr(),
+        ))?;
+        Ok(Self {
+            ctx,
+            update_cb: None,
+            _mpv: mpv,
+        })
     }
 
     /// Se invoca desde un hilo de mpv cuando hay un fotograma nuevo.
@@ -434,12 +550,26 @@ impl RenderContext {
 
     /// Dibuja el fotograma actual en el FBO indicado.
     pub fn render(&self, fbo: i32, w: i32, h: i32, flip_y: bool) -> Result<(), String> {
-        let mut target = mpv_opengl_fbo { fbo, w, h, internal_format: 0 };
+        let mut target = mpv_opengl_fbo {
+            fbo,
+            w,
+            h,
+            internal_format: 0,
+        };
         let mut flip: c_int = flip_y as c_int;
         let mut params = [
-            mpv_render_param { type_: RENDER_PARAM_OPENGL_FBO, data: &mut target as *mut _ as *mut c_void },
-            mpv_render_param { type_: RENDER_PARAM_FLIP_Y, data: &mut flip as *mut _ as *mut c_void },
-            mpv_render_param { type_: RENDER_PARAM_INVALID, data: ptr::null_mut() },
+            mpv_render_param {
+                type_: RENDER_PARAM_OPENGL_FBO,
+                data: &mut target as *mut _ as *mut c_void,
+            },
+            mpv_render_param {
+                type_: RENDER_PARAM_FLIP_Y,
+                data: &mut flip as *mut _ as *mut c_void,
+            },
+            mpv_render_param {
+                type_: RENDER_PARAM_INVALID,
+                data: ptr::null_mut(),
+            },
         ];
         check(unsafe { mpv_render_context_render(self.ctx, params.as_mut_ptr()) })
     }
