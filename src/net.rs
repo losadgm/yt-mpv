@@ -118,6 +118,9 @@ pub fn download_to(url: &str, dest: &std::path::Path) -> Result<(), String> {
         // entorno; son descargas raras (arranque e instalación manual).
         let agente: ureq::Agent = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(30)))
+            // Servidor que acepta y calla: sin esto la espera de cabeceras es
+            // infinita y, con el mutex de serialización, bloquea el resto.
+            .timeout_recv_response(Some(Duration::from_secs(30)))
             .timeout_recv_body(Some(Duration::from_secs(600)))
             .user_agent(concat!("yt-mpv/", env!("CARGO_PKG_VERSION")))
             .build()
@@ -162,4 +165,48 @@ pub fn download_to(url: &str, dest: &std::path::Path) -> Result<(), String> {
         let _ = std::fs::remove_file(&part);
     }
     resultado
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+    #[test]
+    fn servidor_mudo_da_error_y_limpia() {
+        // Exigido en la revisión: aceptar la conexión y no responder debe
+        // producir error (~30 s), dejar dest intacto, sin .part.dl, y la
+        // siguiente llamada debe poder proceder.
+        use std::net::TcpListener;
+        let oyente = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let puerto = oyente.local_addr().unwrap().port();
+        let srv = std::thread::spawn(move || {
+            let (_, socket) = oyente.accept().expect("accept");
+            // Acepta y calla: cayará por el timeout_recv_response.
+            std::thread::sleep(Duration::from_secs(45));
+            drop(socket);
+        });
+        let dir = std::env::temp_dir().join(format!("ytmpv-mudo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("descarga.bin");
+        let t0 = Instant::now();
+        let r = download_to(&format!("http://127.0.0.1:{puerto}/x"), &dest);
+        let tarda = t0.elapsed();
+        assert!(r.is_err(), "debía caducar");
+        assert!(
+            tarda < Duration::from_secs(45),
+            "sin timeout de cabeceras: {tarda:?}"
+        );
+        assert!(!dest.exists());
+        assert!(!dir.join("descarga.part.dl").exists(), "sobró el .part.dl");
+        // La siguiente llamada procede (el mutex de serialización no quedó preso).
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dir2 = dir.clone();
+        std::thread::spawn(move || {
+            let r2 = download_to("http://127.0.0.1:1/x", &dir2.join("otro.bin"));
+            let _ = tx.send(r2.is_err());
+        });
+        assert!(rx.recv_timeout(Duration::from_secs(10)).unwrap());
+        srv.join().ok();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
