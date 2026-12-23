@@ -156,6 +156,17 @@ fn write_in(base: &Path, id: SourceId, kind: Kind, text: &str) -> std::io::Resul
         f.write_all(limpio.as_bytes())?;
         f.sync_all()?;
     }
+    // La fecha del nuevo nunca debe quedar por detrás del legado: si no, la
+    // próxima lectura lo readoptaría y desharía la escritura (o el cierre).
+    if let Some(l) = a.legacy {
+        if let Ok(f) = std::fs::File::options().write(true).open(&tmp) {
+            let legado = base.join(l).metadata().and_then(|m| m.modified());
+            let ahora = std::time::SystemTime::now();
+            if let Ok(t) = legado.map(|t| t.max(ahora)) {
+                let _ = f.set_times(std::fs::FileTimes::new().set_modified(t));
+            }
+        }
+    }
     if let Err(e) = std::fs::rename(&tmp, &destino) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
@@ -339,6 +350,43 @@ mod tests {
         let nuevo = dir_of(&base, id()).join("cookies.txt");
         let m = nuevo.metadata().unwrap().modified().unwrap();
         assert!(m >= futuro, "el nuevo no alcanzó la fecha del legado");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn legado_futuro(base: &Path) -> std::path::PathBuf {
+        let viejo = base.join("youtube-cookies.txt");
+        std::fs::write(&viejo, JAR).unwrap();
+        let futuro = std::time::SystemTime::now() + std::time::Duration::from_secs(86_400);
+        let f = std::fs::File::options().write(true).open(&viejo).unwrap();
+        f.set_times(std::fs::FileTimes::new().set_modified(futuro))
+            .unwrap();
+        viejo
+    }
+
+    #[test]
+    fn cierre_sobre_legado_futuro_aguanta_la_relectura() {
+        let base = base_tmp();
+        let _viejo = legado_futuro(&base);
+        let _ = read_in(&base, id(), Kind::CookieJar).unwrap();
+        sign_out_in(&base, id()).unwrap();
+        // Relectura: el legado ya no existe en el caso normal, pero aunque
+        // quedara, la fecha del jar vacío no es anterior.
+        let leido = read_in(&base, id(), Kind::CookieJar).unwrap();
+        assert_eq!(leido, "", "el cierre no debe deshacerse solo");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn escritura_sobre_legado_futuro_aguanta_la_relectura() {
+        let base = base_tmp();
+        let _viejo = legado_futuro(&base);
+        let _ = read_in(&base, id(), Kind::CookieJar).unwrap();
+        let nueva = ".y	R	/	F	0	OTRA	xyz
+";
+        write_in(&base, id(), Kind::CookieJar, nueva).unwrap();
+        let leido = read_in(&base, id(), Kind::CookieJar).unwrap();
+        assert!(leido.contains("OTRA"), "se readoptó el legado: {leido:?}");
+        assert!(!leido.contains("SID\tabc"));
         let _ = std::fs::remove_dir_all(&base);
     }
 

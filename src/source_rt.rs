@@ -55,6 +55,12 @@ const _: () = {
     }
 };
 
+/// Recordatorio de compilación: mientras sólo exista una fuente, los
+/// envoltorios libres (`client()`, `worker_extract()`) valen; al añadir la
+/// segunda hay que borrar este aserto y hacer explícita la fuente en cada
+/// llamada, o la segunda fuente heredará la primaria en silencio.
+const _: () = assert!(N == 1, "fuente nueva: revisa los envoltorios implícitos");
+
 /// Índice de la fuente primaria (las envoltorios la nombran así).
 #[allow(dead_code)] // lo usarán las envoltorios por fuente
 pub(crate) const PRIMARY: usize = SourceId::Primary as usize;
@@ -278,11 +284,18 @@ impl<W: Reapable> Runtime<W> {
     }
 
     /// Cosecha los huecos inactivos. Inyectable `now` para pruebas.
-    fn reap_once(&self, now: Instant, idle: Duration) {
+    fn reap_once(&self, now: Instant, idle: Duration)
+    where
+        W: 'static,
+    {
         for slot in &self.slots {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let hit = slot.try_take_if(|w, last| now.duration_since(last) > idle && w.idle());
-                drop(hit);
+                // Fuera del hilo del barrido: un Drop atascado de una fuente no
+                // puede impedir que se cosechen las demás.
+                if let Some(w) = hit {
+                    std::thread::spawn(move || drop(w));
+                }
             }));
         }
     }
