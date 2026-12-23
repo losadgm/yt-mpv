@@ -2279,6 +2279,18 @@ impl DownloadRequest {
         r
     }
 
+    /// Petición EFECTIVA de un lanzamiento: si la fila degradó a «sin
+    /// subtítulos», se les quita aquí — punto ÚNICO por el que pasa cualquier
+    /// arranque o reintento, de modo que ninguno pueda repetir la petición
+    /// throttled de subtítulos.
+    pub fn effective_request(&self, captions_dropped: bool) -> DownloadRequest {
+        if captions_dropped {
+            self.without_captions()
+        } else {
+            self.clone()
+        }
+    }
+
     pub fn summary(&self) -> String {
         match self {
             DownloadRequest::Video {
@@ -3248,5 +3260,171 @@ mod tests {
         };
         assert!(!audio.wants_captions());
         assert!(!audio.without_captions().wants_captions());
+    }
+
+    /// Con cuenta disponible, «Sign in» SÍ escala a modo cuenta (la escalera
+    /// quedó intacta); con subtítulos throttled, tampoco escala habiendo cuenta.
+    #[test]
+    fn escalera_intacta_con_cuenta() {
+        let con_cuenta = Tools {
+            cookies: Some(PathBuf::from("cookies.txt")),
+            ..Default::default()
+        };
+        let url = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
+        assert_eq!(
+            con_cuenta.next_mode(url, Mode::Fast, "Sign in to confirm your browser"),
+            Some(Mode::Account)
+        );
+        let subs = "Unable to download video subtitles for 'es': HTTP Error 429: Too Many Requests";
+        assert_eq!(con_cuenta.next_mode(url, Mode::Fast, subs), None);
+    }
+
+    /// Petición efectiva: el lanzamiento degradado va SIN banderas de
+    /// subtítulos y sin tocar nada más.
+    #[test]
+    fn peticion_efectiva_quita_subtitulos() {
+        let req = DownloadRequest::Video {
+            max_height: Some(1080),
+            container: Container::Mp4,
+            prefer_h264: false,
+            subtitles: Some(("es".into(), true)),
+            metadata: true,
+        };
+        let tools = Tools {
+            ytdlp: Some(PathBuf::from("x")),
+            ffmpeg: true,
+            ..Default::default()
+        };
+        let con_flags = |a: &[String]| {
+            a.windows(2)
+                .any(|w| w[0] == "--write-subs" || w[0] == "--write-auto-subs")
+                && a.iter().any(|s| s == "--embed-subs")
+        };
+        // Primer lanzamiento (fila sin degradar): conserva los subtítulos…
+        let args = download_args(&tools, &req.effective_request(false));
+        assert!(con_flags(&args));
+        // …y el reintento tras degradar va SIN ellos.
+        let args2 = download_args(&tools, &req.effective_request(true));
+        assert!(!con_flags(&args2));
+        // Un salto posterior de modo no los reincorpora.
+        let args3 = download_args(&tools, &req.without_captions());
+        assert_eq!(args2, args3);
+    }
+
+    /// Prueba exigida por la revisión: DOS lanzamientos con una CLI
+    /// suplantada. El 1.º pide subtítulos y muere con el 429 literal; el 2.º
+    /// (degradado, MISMO modo) no los pide y acaba bien.
+    #[test]
+    fn dos_lanzamientos_degradacion_stub() {
+        let tmp = std::env::temp_dir().join(format!("ytmpv-stub-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let stub = tmp.join("ytdlp-falso");
+        std::fs::write(
+            &stub,
+            "#!/bin/sh\n\
+             es_subs=no\n\
+             for a in \"$@\"; do\n\
+               if [ \"$a\" = \"--embed-subs\" ] || [ \"$a\" = \"--write-subs\" ] || [ \"$a\" = \"--write-auto-subs\" ]; then\n\
+                 es_subs=si\n\
+               fi\n\
+             done\n\
+             if [ \"$es_subs\" = \"si\" ]; then\n\
+               echo \"ERROR: Unable to download video subtitles for 'es': HTTP Error 429: Too Many Requests\"\n\
+               exit 1\n\
+             fi\n\
+             salida=\n\
+             anterior=\n\
+             for a in \"$@\"; do\n\
+               if [ \"$anterior\" = \"-P\" ]; then salida=$a; fi\n\
+               anterior=$a\n\
+             done\n\
+             fichero=\"$salida/capturas.mkv\"\n\
+             : > \"$fichero\"\n\
+             echo \"[ytmpv-file] $fichero\"\n\
+             exit 0\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let mut perm = std::fs::metadata(&stub).unwrap().permissions();
+        perm.set_mode(0o755);
+        std::fs::set_permissions(&stub, perm).unwrap();
+
+        let spawn = |req: &DownloadRequest, tx: Sender<DlEvent>| {
+            let tools = Tools {
+                ytdlp: Some(stub.clone()),
+                // ffmpeg ENCIENDDE el bloque de subtítulos en download_args:
+                // sin él, el suplantado jamás vería --embed-subs.
+                ffmpeg: true,
+                ..Default::default()
+            };
+            spawn_download(
+                &tools,
+                Mode::Fast,
+                None,
+                req,
+                "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+                &tmp,
+                move |ev| {
+                    let _ = tx.send(ev);
+                },
+            )
+            .unwrap()
+        };
+
+        let (tx, rx) = channel();
+        let req = DownloadRequest::Video {
+            max_height: Some(1080),
+            container: Container::Mkv,
+            prefer_h264: false,
+            subtitles: Some(("es".into(), true)),
+            metadata: false,
+        };
+        // 1.er lanzamiento: pide subtítulos y muere con el 429 literal.
+        let _p1 = spawn(&req, tx);
+        let mut fracaso = None;
+        for _ in 0..200 {
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(DlEvent::Failed(msg)) => {
+                    fracaso = Some(msg);
+                    break;
+                }
+                Ok(DlEvent::Finished(_)) => {
+                    panic!("el 1.er lanzamiento no debía salir bien (pedía subtítulos)")
+                }
+                // Canal cerrado sin evento terminal: el proceso sigue vivo.
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Ok(_) => {}
+            }
+        }
+        let fracaso = fracaso.expect("el 1.er lanzamiento debía fallar");
+        assert_eq!(
+            caption_failure(&fracaso),
+            Some(CaptionFailure::RateLimited),
+            "{fracaso}"
+        );
+
+        // 2.º lanzamiento: MISMO modo, petición degradada -> éxito con fichero.
+        let (tx2, rx2) = channel();
+        let _p2 = spawn(&req.effective_request(true), tx2);
+        let mut final_ = None;
+        for _ in 0..200 {
+            if let Ok(ev) = rx2.recv_timeout(Duration::from_millis(100)) {
+                match ev {
+                    DlEvent::Finished(p) => {
+                        final_ = Some(p);
+                        break;
+                    }
+                    DlEvent::Failed(msg) => panic!("el 2.º lanzamiento falló: {msg}"),
+                    _ => {}
+                }
+            }
+        }
+        let fichero = final_.expect("2.º lanzamiento debía acabar bien");
+        assert!(fichero
+            .as_deref()
+            .unwrap_or(Path::new(""))
+            .ends_with("capturas.mkv"));
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

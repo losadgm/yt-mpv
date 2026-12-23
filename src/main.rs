@@ -2237,12 +2237,9 @@ impl State {
             return;
         };
         // Degradación: los reintentos van SIN subtítulos (la petición original
-        // se conserva para un reintento posterior con ellos).
-        let req = if sin_subs {
-            req.without_captions()
-        } else {
-            req
-        };
+        // se conserva para un reintento posterior con ellos). Todo arranque y
+        // todo reintento pasan por aquí: único punto con la sustitución.
+        let req = req.effective_request(sin_subs);
         // Limita las actualizaciones de progreso a ~8 por segundo.
         let last = Mutex::new(None::<Instant>);
         let result = ytdlp::spawn_download(
@@ -2293,25 +2290,28 @@ impl State {
                     return None;
                 }
                 e.captions_dropped = Some(kind);
-                Some((e.mode, true))
+                Some((e.mode, Some(kind)))
             } else {
                 let next = self.tools.borrow().next_mode(url, e.mode, error)?;
                 e.mode = next;
-                Some((next, false))
+                Some((next, None))
             }
         });
-        let Some((mode, sin_subs)) = decision else {
+        let Some((mode, caption_kind)) = decision else {
             return false;
         };
         self.update_download(id, |d| {
             d.state = DL_QUEUED;
             d.indeterminate = true;
-            d.status = if sin_subs {
-                t!("Sin subtítulos; descargando el vídeo…").into()
-            } else if mode == Mode::Account {
-                t!("Reintentando con tu cuenta…").into()
-            } else {
-                t!("Reintentando con otro método…").into()
+            d.status = match caption_kind {
+                Some(ytdlp::CaptionFailure::RateLimited) => {
+                    t!("Subtítulos limitados por el servicio; descargando sin ellos…").into()
+                }
+                Some(ytdlp::CaptionFailure::Other) => {
+                    t!("Subtítulos no disponibles; descargando sin ellos…").into()
+                }
+                None if mode == Mode::Account => t!("Reintentando con tu cuenta…").into(),
+                None => t!("Reintentando con otro método…").into(),
             };
         });
         self.run_download(id, mode);

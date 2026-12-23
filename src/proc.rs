@@ -180,7 +180,7 @@ mod tests {
         let mut cmd = Command::new("sleep");
         cmd.arg(secs.to_string());
         cmd.process_group(0);
-        let mut child = cmd.spawn().expect("spawn sleep");
+        let child = cmd.spawn().expect("spawn sleep");
         let group = register(child.id() as i32);
         (child, group)
     }
