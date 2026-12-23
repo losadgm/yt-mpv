@@ -11,7 +11,6 @@
 //! verbatim en `rejected` (nada se pierde en silencio).
 
 use std::collections::HashSet;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -20,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ids::ContentId;
+use crate::store::{self, Decoded, Origin, SaveErr};
 
 /// Vídeos que se recuerdan (unos 50 bytes cada uno).
 const MAX: usize = 1000;
@@ -78,22 +78,6 @@ impl Seen {
     }
 }
 
-/// De dónde salió el store cargado (define el cuidado al guardar).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum Origin {
-    /// No había fichero.
-    #[default]
-    Fresh,
-    /// Formato 1 (array con ids desnudos): se copia antes de escribir.
-    Legacy,
-    /// Formato actual.
-    Current,
-    /// Ilegible: sus bytes se preservan en `.corrupt` antes de sustituirlo.
-    Corrupt,
-    /// De una versión futura (o ilegible por permisos): NO se escribe.
-    Locked,
-}
-
 /// Del más antiguo al último visto, más los registros ilegibles, verbatim.
 #[derive(Default)]
 struct Store {
@@ -135,102 +119,57 @@ fn fold(raw: Vec<Value>, rejected: &mut Vec<Value>) -> Vec<Seen> {
     out
 }
 
-/// Decodifica los bytes del fichero según su forma.
-fn decode(bytes: &[u8]) -> Store {
-    let only = |origin| Store {
-        origin,
-        ..Store::default()
-    };
-    let (origin, bruto, mut rejected) = match serde_json::from_slice::<Value>(bytes) {
-        Ok(Value::Array(a)) => (Origin::Legacy, a, Vec::new()),
-        Ok(Value::Object(mut o)) => match o.get("version").and_then(Value::as_u64) {
-            Some(v) if v > FORMAT => return only(Origin::Locked),
-            Some(FORMAT) => match (o.remove("seen"), o.remove("rejected")) {
-                (Some(Value::Array(s)), Some(Value::Array(r))) => (Origin::Current, s, r),
-                (Some(Value::Array(s)), None) => (Origin::Current, s, Vec::new()),
-                _ => return only(Origin::Corrupt),
-            },
-            _ => return only(Origin::Corrupt),
-        },
-        _ => return only(Origin::Corrupt),
-    };
-    let seen = fold(bruto, &mut rejected);
-    Store {
+/// Decodificación del formato 1: array desnudo de «Seen». Ilegal: verbatim a
+/// `rejected` (política propia de progress: nada se descarta en silencio).
+fn legacy_progress(raw: Vec<Value>) -> Option<Decoded<Store>> {
+    let mut rejected = Vec::new();
+    let seen = fold(raw, &mut rejected);
+    Some(Decoded::Clean(Store {
         seen,
         rejected,
-        origin,
-        dirty: false,
-    }
+        ..Store::default()
+    }))
 }
 
-/// Copia el fichero a un sidecar de respaldo si aún no existe idéntico; nunca
-/// pisa uno distinto (numerando). Idempotente entre arranques.
-fn preserve(path: &Path, tag: &str) -> std::io::Result<()> {
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
+/// Decodificación del formato 2: objeto `{version, seen[], rejected[]}`.
+fn current_progress(o: &mut serde_json::Map<String, Value>) -> Option<Decoded<Store>> {
+    let Some(Value::Array(s)) = o.remove("seen") else {
+        return None;
     };
-    let base = path
-        .file_name()
-        .and_then(|x| x.to_str())
-        .unwrap_or("progress");
-    for n in 0..100u32 {
-        let nombre = if n == 0 {
-            format!("{base}.{tag}.bak")
-        } else {
-            format!("{base}.{tag}.bak.{n}")
-        };
-        let destino = path.with_file_name(nombre);
-        match std::fs::read(&destino) {
-            Ok(b) if b == bytes => {
-                // Ya hay copia idéntica: basta con asegurar que esté en disco.
-                let f = std::fs::OpenOptions::new().write(true).open(&destino)?;
-                return f.sync_all();
-            }
-            Ok(_) => continue, // nunca se pisa un respaldo distinto
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                // COPIA (no renombre): si esto falla, el original sigue intacto.
-                return crate::util::write_durable(&destino, &bytes);
-            }
-            Err(e) => return Err(e),
-        }
-    }
-    Err(ErrorKind::AlreadyExists.into())
+    let mut rejected = match o.remove("rejected") {
+        None => Vec::new(),
+        Some(Value::Array(r)) => r,
+        Some(_) => return None,
+    };
+    let seen = fold(s, &mut rejected);
+    Some(Decoded::Clean(Store {
+        seen,
+        rejected,
+        ..Store::default()
+    }))
 }
 
-/// Borra los sidecars (respaldos y corruptos) de ese fichero.
-fn remove_sidecars(path: &Path) {
-    let Some(dir) = path.parent() else { return };
-    let Some(base) = path.file_name().and_then(|x| x.to_str()) else {
-        return;
-    };
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in entries.flatten() {
-        let Some(n) = e.file_name().into_string().ok() else {
-            continue;
-        };
-        let sidecar = n
-            .strip_prefix(base)
-            .is_some_and(|r| r.starts_with(".v1.bak") || r.starts_with(".corrupt"));
-        if sidecar {
-            let _ = std::fs::remove_file(e.path());
-        }
-    }
+/// El esquema concreto de `progress.json` frente al esqueleto común.
+const SCHEMA: store::Schema<Store> = store::Schema {
+    version: FORMAT,
+    legacy: legacy_progress,
+    current: current_progress,
+};
+
+#[cfg(test)]
+use crate::store::{preserve, remove_sidecars};
+
+#[cfg(test)]
+fn decode(bytes: &[u8]) -> Store {
+    let (mut st, origin) = store::load_bytes(bytes, &SCHEMA);
+    st.origin = origin;
+    st
 }
 
 fn load_from(path: &Path) -> Store {
-    match std::fs::read(path) {
-        Ok(b) => decode(&b),
-        Err(e) if e.kind() == ErrorKind::NotFound => Store::default(),
-        // Permiso/medio: bloquea la escritura, no pierde nada.
-        Err(_) => Store {
-            origin: Origin::Locked,
-            ..Store::default()
-        },
-    }
+    let (mut st, origin) = store::load(path, &SCHEMA);
+    st.origin = origin;
+    st
 }
 
 impl Store {
@@ -281,14 +220,7 @@ impl Store {
         if !self.dirty {
             return Ok(());
         }
-        match self.origin {
-            Origin::Locked => {
-                return Err(t!("el fichero no se puede reescribir esta sesión").into())
-            }
-            Origin::Legacy => preserve(path, "v1").map_err(|e| e.to_string())?,
-            Origin::Corrupt => preserve(path, "corrupt").map_err(|e| e.to_string())?,
-            Origin::Fresh | Origin::Current => {}
-        }
+        // Serializar ANTES de preservar: un fallo aquí no deja sidecar huérfano.
         let mut out = serde_json::Map::new();
         out.insert("version".into(), Value::from(FORMAT));
         out.insert(
@@ -296,12 +228,11 @@ impl Store {
             serde_json::to_value(&self.seen).map_err(|e| e.to_string())?,
         );
         out.insert("rejected".into(), Value::Array(self.rejected.clone()));
-        crate::util::write_durable(
-            path,
-            &serde_json::to_vec_pretty(&Value::Object(out)).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-        self.origin = Origin::Current;
+        let bytes = serde_json::to_vec_pretty(&Value::Object(out)).map_err(|e| e.to_string())?;
+        store::save(path, &mut self.origin, &bytes).map_err(|e| match e {
+            SaveErr::Locked => t!("el fichero no se puede reescribir esta sesión").to_string(),
+            SaveErr::Io(e) => e.to_string(),
+        })?;
         self.dirty = false;
         Ok(())
     }
@@ -311,29 +242,22 @@ impl Store {
     /// nada — si la escritura falla, no se pierde lo que el usuario quería
     /// borrar: el intento se repite. Un fichero de versión futura NO se pisa.
     fn clear_at(&mut self, path: &Path) -> Result<(), String> {
-        if matches!(self.origin, Origin::Locked) {
-            return Err(t!("el fichero no se puede reescribir esta sesión").into());
-        }
-        match self.origin {
-            Origin::Legacy => preserve(path, "v1").map_err(|e| e.to_string())?,
-            Origin::Corrupt => preserve(path, "corrupt").map_err(|e| e.to_string())?,
-            Origin::Fresh | Origin::Current => {}
-            Origin::Locked => {}
-        }
+        // Mismo camino que save_to: preserva según origen, escribe el vacío y
+        // SOLO entonces toca la memoria (intento repetible si algo falla).
         let mut vacio = serde_json::Map::new();
         vacio.insert("version".into(), Value::from(FORMAT));
         vacio.insert("seen".into(), Value::Array(Vec::new()));
         vacio.insert("rejected".into(), Value::Array(Vec::new()));
-        crate::util::write_durable(
-            path,
-            &serde_json::to_vec_pretty(&Value::Object(vacio)).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
+        let bytes = serde_json::to_vec_pretty(&Value::Object(vacio)).map_err(|e| e.to_string())?;
+        store::save(path, &mut self.origin, &bytes).map_err(|e| match e {
+            SaveErr::Locked => t!("el fichero no se puede reescribir esta sesión").to_string(),
+            SaveErr::Io(e) => e.to_string(),
+        })?;
         self.seen.clear();
         self.rejected.clear();
-        self.origin = Origin::Current;
         self.dirty = false;
-        remove_sidecars(path);
+        // Borra exitoso: el usuario olvidó los datos, sus copias también van.
+        store::remove_sidecars(path);
         Ok(())
     }
 }

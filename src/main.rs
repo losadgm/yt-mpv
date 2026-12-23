@@ -18,6 +18,7 @@ mod preview;
 mod proc;
 mod progress;
 mod sidebar;
+mod store;
 mod stream;
 mod thumbs;
 mod util;
