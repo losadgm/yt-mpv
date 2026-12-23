@@ -286,7 +286,10 @@ pub fn browsers() -> Vec<Browser> {
 }
 
 pub fn cookies_path() -> PathBuf {
-    crate::util::app_config_dir().join("youtube-cookies.txt")
+    crate::creds::path(
+        crate::source_rt::SourceId::Primary,
+        crate::creds::Kind::CookieJar,
+    )
 }
 
 /// Cookies de YouTube con las que se firman las peticiones.
@@ -301,7 +304,11 @@ pub struct Session {
 impl Session {
     /// Lee el archivo guardado (formato de Netscape, el de yt-dlp).
     pub fn load() -> Option<Session> {
-        parse(&std::fs::read_to_string(cookies_path()).ok()?)
+        let text = crate::creds::read(
+            crate::source_rt::SourceId::Primary,
+            crate::creds::Kind::CookieJar,
+        )?;
+        parse(&text)
     }
 
     /// Cabecera «Authorization» de la web de YouTube para una sesión iniciada
@@ -414,7 +421,12 @@ pub fn import(ytdlp: &Path, browser: &Browser) -> Result<Session, String> {
             t!("No has iniciado sesión en YouTube en {}. Entra en youtube.com con tu cuenta y vuelve a intentarlo.", browser.label)
         });
     };
-    write_private(&dest, kept.as_bytes())?;
+    crate::creds::write(
+        crate::source_rt::SourceId::Primary,
+        crate::creds::Kind::CookieJar,
+        &kept,
+    )
+    .map_err(|e| e.to_string())?;
     Ok(session)
 }
 
@@ -428,7 +440,7 @@ pub fn keep_only(auth: &Auth) {
 }
 
 pub fn sign_out() {
-    let _ = std::fs::remove_file(cookies_path());
+    let _ = crate::creds::sign_out(crate::source_rt::SourceId::Primary);
     let _ = std::fs::remove_file(token_path());
 }
 

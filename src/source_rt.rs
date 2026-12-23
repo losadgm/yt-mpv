@@ -56,6 +56,7 @@ const _: () = {
 };
 
 /// Índice de la fuente primaria (las envoltorios la nombran así).
+#[allow(dead_code)] // lo usarán las envoltorios por fuente
 pub(crate) const PRIMARY: usize = SourceId::Primary as usize;
 
 /// Cómo terminó el ciclo de uso de un trabajador.
@@ -129,7 +130,7 @@ impl<W: Reapable> Slot<W> {
             None => {
                 // Arranque sin el cerrojo: cargar el ayudante tarda segundos.
                 let w = spawn(jar)?;
-                slot_recheck(closing, &w)?;
+                slot_recheck(closing)?;
                 w
             }
         };
@@ -172,9 +173,8 @@ impl<W: Reapable> Slot<W> {
     }
 }
 
-fn slot_recheck<W>(closing: &AtomicBool, w: &W) -> Result<(), RtError> {
+fn slot_recheck(closing: &AtomicBool) -> Result<(), RtError> {
     if closing.load(Ordering::SeqCst) {
-        drop(w);
         return Err(RtError::Closing);
     }
     Ok(())

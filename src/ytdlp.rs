@@ -1570,8 +1570,10 @@ pub fn fetch_info(tools: &Tools, url: &str) -> Result<(VideoInfo, Mode), crate::
 /// vídeo y el audio suelen caer a la vez: el segundo aprovecha lo que ha
 /// pedido el primero.
 pub fn renewed_link(tools: &Tools, url: &str, id: &str, refused: &str) -> Option<String> {
-    static TURN: Mutex<()> = Mutex::new(());
-    let _turn = TURN.lock().unwrap();
+    let _turn = crate::source_rt::primary()
+        .turn_fetch
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let find = |info: &VideoInfo| {
         info.formats
             .iter()
@@ -1638,8 +1640,10 @@ pub fn prefetch_then(tools: &Tools, url: &str, then: impl FnOnce(VideoInfo) + Se
     let tools = tools.clone();
     std::thread::spawn(move || {
         // De una en una: YouTube desconfía de muchas a la vez.
-        static TURN: Mutex<()> = Mutex::new(());
-        let _turn = TURN.lock().unwrap();
+        let _turn = crate::source_rt::primary()
+            .turn_fetch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         drop(
             OPENING
                 .1
@@ -2159,8 +2163,14 @@ fn worker_extract_in(
     }));
     let spawn =
         |jar: Option<&Path>| spawn_worker(&bin, jar).ok_or(crate::source_rt::RtError::Unavailable);
+    // El jar vigente viaja al arranque: si cambia, el hueco releva solo.
+    let jar = crate::creds::path(
+        crate::source_rt::SourceId::Primary,
+        crate::creds::Kind::CookieJar,
+    );
+    let jar = jar.exists().then_some(jar.as_path());
     let answer: Option<Receiver<Arc<str>>> = slot_
-        .with(rt.closing_ref(), rt.now(), None, spawn, |w| {
+        .with(rt.closing_ref(), rt.now(), jar, spawn, |w| {
             // Ningún turno envuelve el hueco: el cerrojo se suelta ya.
             match w.send(request) {
                 Some(rx) => crate::source_rt::Cycle::Clean(Some(rx)),
