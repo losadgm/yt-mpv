@@ -3459,7 +3459,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // La celda de superficie vive FUERA del bloque para poder vaciarla tras
     // salir del bucle de eventos si el desmontaje del renderizador no avisó.
     let surface = Rc::new(RefCell::new(None::<video::VideoSurface>));
-    let gl_teardown = Arc::new(AtomicBool::new(false));
     {
         let weak = app.as_weak();
         let mpv = mpv.clone();
@@ -3469,7 +3468,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let redraw_pending = Arc::new(AtomicBool::new(false));
         let result = app.window().set_rendering_notifier({
             let surface = surface.clone();
-            let gl_teardown = gl_teardown.clone();
             move |rstate, api| {
                 let slint::GraphicsAPI::NativeOpenGL { get_proc_address } = api else {
                     return;
@@ -3535,7 +3533,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     slint::RenderingState::RenderingTeardown => {
-                        gl_teardown.store(true, Ordering::Release);
                         *surface.borrow_mut() = None;
                     }
                     _ => {}
@@ -3836,20 +3833,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     app.on_cancel_download(|id| {
         with_state(|st| {
-            if let Some(e) = st.entries.borrow().get(&id) {
-                if let Some(p) = &e.process {
-                    p.cancel();
-                } else {
-                    // Sin proceso aún (ventana diferida del modo Account): marcar
-                    // la fila cancelada para que el lanzamiento posterior se rinda.
-                    st.update_download(id, |d| {
-                        if d.state <= DL_RUNNING {
-                            d.state = DL_CANCELLED;
-                            d.indeterminate = false;
-                            d.status = t!("Cancelada").into();
-                        }
-                    });
+            let señal = {
+                let entries = st.entries.borrow();
+                match entries.get(&id).and_then(|e| e.process.as_ref()) {
+                    Some(p) => {
+                        p.cancel();
+                        true
+                    }
+                    None => false,
                 }
+            };
+            if !señal {
+                // Sin proceso todavía (ventana diferida del modo Account): marcar
+                // la fila cancelada para que el lanzamiento posterior se rinda.
+                st.update_download(id, |d| {
+                    if d.state <= DL_RUNNING {
+                        d.state = DL_CANCELLED;
+                        d.indeterminate = false;
+                        d.status = t!("Cancelada").into();
+                    }
+                });
             }
         })
     });
@@ -3976,15 +3979,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         cfg.save();
     }
     STATE.with(|s| s.borrow_mut().take());
-    // Tras salir del bucle la celda de vídeo debe quedar vacía: si el
-    // desmontaje del renderizador no liberó la superficie, la retiramos y
-    // la olvidamos — soltarla haría llamadas GL sin contexto vigente, y el
-    // Rc filtrado mantiene vivo el reproductor hasta el fin del proceso.
-    let pending_surface = surface.borrow_mut().take();
-    if let Some(s) = pending_surface {
-        if !gl_teardown.load(Ordering::Acquire) {
-            std::mem::forget(s);
-        }
+    // Algún valor en la celda tras el bucle implica que ESTA superficie no
+    // llegó a desmontarse: no hay garantía de contexto GL, así que se retira
+    // olvidándola (las llamadas GL de su Drop serían inseguras; el Rc
+    // filtrado mantiene vivo el reproductor hasta el fin del proceso).
+    if let Some(s) = surface.borrow_mut().take() {
+        std::mem::forget(s);
     }
     Ok(())
 }
