@@ -3520,6 +3520,17 @@ mod tests {
         //    subtítulos previo no enmascara el fallo real.
         let mixto = "WARNING: Unable to download video subtitles for 'es': HTTP Error 429\nERROR: unable to download video data: HTTP Error 403";
         assert!(matches!(classify(mixto), Fail::Forbidden(_)));
+        // 5) Sin línea ERROR: vale el TEXTO COMPLETO (última línea no vacía).
+        let sines = "algo raro ha pasado\n  \ny esto es lo último";
+        assert!(matches!(classify(sines), Fail::Other(_)));
+        // 6) El marcador en línea de continuación DESPUÉS del último ERROR:
+        //    la reducción lo coge igualmente (la última línea no vacía).
+        let continua =
+            "ERROR: FileNotFoundError\n    unable to download: Has been removed by the uploader";
+        assert!(matches!(
+            classify(continua),
+            Fail::Unavailable { removed: true }
+        ));
     }
 
     /// Petición efectiva: el lanzamiento degradado va SIN banderas de
