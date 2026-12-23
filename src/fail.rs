@@ -1,0 +1,265 @@
+//! Errores tipados de la búsqueda y descarga de contenido.
+//!
+//! Las fronteras (búsqueda de información, descargas) clasifican UNA vez el
+//! texto crudo del ayudante —[`Fail` via `classify`](crate::ytdlp::classify)—
+//! y de aquí en adelante todo viaja tipado. Los mensajes que ve el usuario se
+//! componen al MOSTRAR ([`message`]), con el idioma de la interfaz vigente y
+//! el contexto ([`MsgCx`]) puesto por quien muestra.
+
+use crate::ytdlp::CaptionFailure;
+
+/// Cómo ha fallado una operación sobre contenido.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fail {
+    /// Sin conexión (red caída, DNS…).
+    Offline,
+    /// YouTube pide la comprobación «no eres un robot», o 403 del medio.
+    Challenge,
+    /// Restricción de edad.
+    AgeRestricted,
+    /// Vídeo privado.
+    Private,
+    /// Exclusivo para miembros del canal.
+    MembersOnly,
+    /// Hay que iniciar sesión (marca genérica «Sign in»).
+    SignIn,
+    /// Eliminado, no disponible, cuenta cerrada…
+    Unavailable,
+    /// Lista, canal u otro tipo no manejable como vídeo único.
+    NotSingleItem,
+    /// Sin formatos utilizables (puede que el modo de búsqueda no bastara).
+    NoFormats,
+    /// El usuario canceló. (Se construirá al tipar las cancelaciones: la
+    /// descarga ya notifica `DlEvent::Cancelled` aparte.)
+    #[allow(dead_code)]
+    Cancelled,
+    /// Estreno/directo/órdenes que no se pueden servir así.
+    Unsupported,
+    /// Fallo de subtítulos (nunca del medio: se degrada).
+    Captions(CaptionFailure),
+    /// No se pudo lanzar el ayudante.
+    Spawn(String),
+    /// El ayudante (o su postproceso) murió.
+    HelperExit(String),
+    /// Respuesta ilegible del ayudante.
+    BadResponse(String),
+    /// Otra cosa, con el texto crudo dentro.
+    Other(String),
+}
+
+/// ¿Se acabó aquí? Cierto exactamente donde el mensaje del usuario es
+/// definitivo (mostrarlo, ofrecer iniciar sesión…); si no, hay más que
+/// intentar (p. ej. mpv con su propio yt-dlp).
+impl Fail {
+    pub fn is_final(&self) -> bool {
+        matches!(
+            self,
+            Fail::Offline
+                | Fail::Challenge
+                | Fail::AgeRestricted
+                | Fail::Private
+                | Fail::MembersOnly
+                | Fail::SignIn
+                | Fail::Unavailable
+        )
+    }
+}
+
+/// Contexto para componer mensajes: quién pregunta y cómo.
+pub struct MsgCx {
+    pub signed_in: bool,
+    /// VPN reconocida en la última comprobación de robots, si hubo.
+    pub via: Option<&'static str>,
+}
+
+/// Mensaje para el usuario. ÚNICO punto que traduce errores.
+pub fn message(f: &Fail, cx: &MsgCx) -> String {
+    match f {
+        Fail::Offline => t!(
+            "Sin conexión a Internet. Lo que tengas descargado se puede ver igualmente."
+        )
+        .into(),
+        Fail::Challenge => {
+            let base = if cx.signed_in {
+                t!("YouTube pide confirmar que no eres un robot y no ha aceptado tu sesión para este vídeo. Prueba de nuevo dentro de un rato.")
+            } else {
+                t!("YouTube pide confirmar que no eres un robot desde tu conexión. Con tu cuenta se puede ver: inicia sesión y se reintentará.")
+            };
+            match cx.via {
+                Some(via) => t!(
+                    "{}\n\nTu conexión sale por {}: sus direcciones las comparten muchos usuarios y YouTube desconfía de ellas. Sin ella para YouTube (o desactivándola un momento) no lo pedirá.",
+                    base,
+                    via
+                ),
+                None => base.to_string(),
+            }
+        }
+        Fail::AgeRestricted => t!(
+            "Vídeo con restricción de edad. Para verlo hace falta la sesión de un navegador (menú → «Iniciar sesión con Google…» → «Usar la sesión de un navegador de este equipo»)."
+        )
+        .into(),
+        Fail::Private => t!("Es un vídeo privado.").into(),
+        Fail::MembersOnly => t!("Vídeo exclusivo para los miembros del canal.").into(),
+        Fail::SignIn => t!("Hay que iniciar sesión para ver este vídeo.").into(),
+        Fail::Unavailable => t!("Este vídeo no está disponible.").into(),
+        Fail::NotSingleItem => t!(
+            "Es una lista de reproducción o un canal: abre un vídeo concreto"
+        )
+        .into(),
+        Fail::NoFormats => t!(
+            "No hay formatos que se puedan reproducir así; prueba con otro método."
+        )
+        .into(),
+        Fail::Cancelled => t!("La operación se ha cancelado.").into(),
+        Fail::Unsupported => t!("Esto no se puede reproducir o descargar así.").into(),
+        Fail::Captions(kind) => match kind {
+            CaptionFailure::RateLimited => {
+                t!("Subtítulos limitados por el servicio; descargando sin ellos…").into()
+            }
+            CaptionFailure::Other => {
+                t!("Subtítulos no disponibles; descargando sin ellos…").into()
+            }
+        },
+        Fail::Spawn(e) => t!("No se pudo ejecutar yt-dlp: {}", e),
+        Fail::HelperExit(e) => t!("yt-dlp terminó con {}", e),
+        Fail::BadResponse(e) => t!("Respuesta de yt-dlp no válida: {}", e),
+        Fail::Other(raw) => raw.clone(),
+    }
+}
+
+/// Se imprime en avisos y registros.
+impl std::fmt::Display for Fail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tabla exigida por la revisión: una muestra cruda por rama, comparando
+    /// con los mensajes EXACTOS que daba la antigua `friendly_error` (vacíos:
+    /// ramas que entonces no tenían mensaje y caían al intento con mpv).
+    #[test]
+    fn clasificacion_y_mensajes_por_rama() {
+        let cx = |signed_in: bool| MsgCx {
+            signed_in,
+            via: None,
+        };
+        let cx_via = |via: &'static str| MsgCx {
+            signed_in: false,
+            via: Some(via),
+        };
+        const MSG_OFFLINE: &str =
+            "Sin conexión a Internet. Lo que tengas descargado se puede ver igualmente.";
+        const MSG_BOT_FUERA: &str = "YouTube pide confirmar que no eres un robot desde tu conexión. Con tu cuenta se puede ver: inicia sesión y se reintentará.";
+        const MSG_BOT_DENTRO: &str = "YouTube pide confirmar que no eres un robot y no ha aceptado tu sesión para este vídeo. Prueba de nuevo dentro de un rato.";
+        const MSG_EDAD: &str = "Vídeo con restricción de edad. Para verlo hace falta la sesión de un navegador (menú → «Iniciar sesión con Google…» → «Usar la sesión de un navegador de este equipo»).";
+        const MSG_PRIVADO: &str = "Es un vídeo privado.";
+        const MSG_MIEMBROS: &str = "Vídeo exclusivo para los miembros del canal.";
+        const MSG_NO_DISPONIBLE: &str = "Este vídeo no está disponible.";
+
+        // (raw, Fail esperado, mensaje sin sesión, mensaje con sesión)
+        let casos: &[(&str, Fail, &str, &str)] = &[
+            (
+                "ERROR: unable to download video data: Failed to resolve 'www.youtube.com'",
+                Fail::Offline,
+                MSG_OFFLINE,
+                MSG_OFFLINE,
+            ),
+            (
+                "ERROR: [youtube] abc: Sign in to confirm you're not a bot",
+                Fail::Challenge,
+                MSG_BOT_FUERA,
+                MSG_BOT_DENTRO,
+            ),
+            (
+                "ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users",
+                Fail::AgeRestricted,
+                MSG_EDAD,
+                MSG_EDAD,
+            ),
+            (
+                "ERROR: [youtube] abc: Private video. Sign in if you've been granted access",
+                Fail::Private,
+                MSG_PRIVADO,
+                MSG_PRIVADO,
+            ),
+            (
+                "ERROR: [youtube] abc: Join this channel to get access to members-only content",
+                Fail::MembersOnly,
+                MSG_MIEMBROS,
+                MSG_MIEMBROS,
+            ),
+            (
+                "ERROR: [youtube] abc: Video unavailable",
+                Fail::Unavailable,
+                MSG_NO_DISPONIBLE,
+                MSG_NO_DISPONIBLE,
+            ),
+            (
+                "ERROR: [youtube] abc: Sign in to continue",
+                Fail::SignIn,
+                "Hay que iniciar sesión para ver este vídeo.",
+                "Hay que iniciar sesión para ver este vídeo.",
+            ),
+            (
+                "HTTP Error 403: Forbidden",
+                Fail::Challenge,
+                MSG_BOT_FUERA,
+                MSG_BOT_DENTRO,
+            ),
+            (
+                "ERROR: Unable to download video subtitles for 'es': HTTP Error 429: Too Many Requests",
+                Fail::Captions(crate::ytdlp::CaptionFailure::RateLimited),
+                "Subtítulos limitados por el servicio; descargando sin ellos…",
+                "Subtítulos limitados por el servicio; descargando sin ellos…",
+            ),
+            (
+                "ERROR: [youtube] abc: This video is available to this channel's members on level",
+                Fail::MembersOnly,
+                MSG_MIEMBROS,
+                MSG_MIEMBROS,
+            ),
+        ];
+        for (raw, esperado, mensaje_sin_sesion, mensaje_con_sesion) in casos {
+            let fail = crate::ytdlp::classify(raw);
+            assert_eq!(&fail, esperado, "clasificación de {raw}");
+            assert_eq!(
+                message(&fail, &cx(false)),
+                *mensaje_sin_sesion,
+                "mensaje sin sesión de {raw}"
+            );
+            assert_eq!(
+                message(&fail, &cx(true)),
+                *mensaje_con_sesion,
+                "mensaje con sesión de {raw}"
+            );
+            // Y la frontera «se acabó aquí» con las variantes con mensaje.
+            assert_eq!(fail.is_final(), esperado.is_final(), "{raw}");
+        }
+        // El reto con VPN conocida amplía el mensaje (el contexto llega aparte).
+        let bot =
+            crate::ytdlp::classify("ERROR: [youtube] abc: Sign in to confirm you're not a bot");
+        let msg = message(&bot, &cx_via("Cloudflare WARP"));
+        assert!(msg.contains("Cloudflare WARP"), "{msg}");
+        // is_final: exactamente las ramas definitivas de antes (más SignIn).
+        for (final_si, fail) in [
+            (true, Fail::Offline),
+            (true, Fail::Challenge),
+            (true, Fail::AgeRestricted),
+            (true, Fail::Private),
+            (true, Fail::MembersOnly),
+            (true, Fail::SignIn),
+            (true, Fail::Unavailable),
+            (false, Fail::NotSingleItem),
+            (false, Fail::NoFormats),
+            (false, Fail::Unsupported),
+            (false, Fail::Captions(crate::ytdlp::CaptionFailure::Other)),
+            (false, Fail::Other("x".into())),
+        ] {
+            assert_eq!(fail.is_final(), final_si, "{fail:?}");
+        }
+    }
+}

@@ -5,6 +5,7 @@
 mod i18n;
 mod account;
 mod config;
+mod fail;
 mod gtk_theme;
 mod ids;
 mod library;
@@ -1844,22 +1845,29 @@ impl State {
             }
             return;
         }
-        let next = self
-            .tools
-            .borrow()
-            .next_mode(&url, self.play_mode.get(), &log);
+        let next =
+            self.tools
+                .borrow()
+                .next_mode(&url, self.play_mode.get(), &ytdlp::classify(&log));
         if let Some(mode) = next {
             dbg_log(&format!("se repite en modo {mode:?}: {log}"));
             self.play_mode.set(mode);
             self.start_playback(&url, self.resume_position());
             return;
         }
+        let fail = ytdlp::classify(&log);
         let msg = if log.is_empty() {
             mpv::error_string(error)
         } else {
-            ytdlp::friendly_error(&log, youtube::signed_in()).unwrap_or(log.clone())
+            fail::message(
+                &fail,
+                &fail::MsgCx {
+                    signed_in: youtube::signed_in(),
+                    via: ytdlp::challenge_vpn(),
+                },
+            )
         };
-        app.set_player_offer_sign_in(ytdlp::is_bot_check(&log));
+        app.set_player_offer_sign_in(matches!(fail, fail::Fail::Challenge));
         app.set_player_error(msg.into());
     }
 
@@ -1892,6 +1900,8 @@ impl State {
                     return; // respuesta de un vídeo anterior
                 }
                 let waiting = st.awaiting_info.replace(false);
+                // Contexto para componer los mensajes (idioma vigente, quién
+                // pregunta y por dónde sale la conexión si hay reto).
                 match result {
                     Ok((info, mode)) => {
                         dbg_log("información lista");
@@ -1911,27 +1921,30 @@ impl State {
                             st.start_playback(&url_for_play, st.resume_at.take());
                         }
                     }
-                    Err(e) => {
+                    Err(fail) => {
                         let app = st.app();
-                        if net::is_network_error(&e) {
+                        if matches!(fail, fail::Fail::Offline) {
                             net::went_offline();
                         }
-                        let friendly = ytdlp::friendly_error(&e, youtube::signed_in());
+                        let cx = fail::MsgCx {
+                            signed_in: youtube::signed_in(),
+                            via: ytdlp::challenge_vpn(),
+                        };
+                        let msg = fail::message(&fail, &cx);
                         app.set_info_state(3);
-                        app.set_info_error(friendly.clone().unwrap_or_else(|| e.clone()).into());
+                        app.set_info_error(msg.clone().into());
                         if !waiting {
                             return;
                         }
-                        match friendly {
+                        if fail.is_final() {
                             // Con el yt-dlp de mpv tampoco iría.
-                            Some(msg) => {
-                                st.file_loading.set(false);
-                                st.update_loading();
-                                app.set_player_offer_sign_in(ytdlp::is_bot_check(&e));
-                                app.set_player_error(msg.into());
-                            }
+                            st.file_loading.set(false);
+                            st.update_loading();
+                            app.set_player_offer_sign_in(matches!(fail, fail::Fail::Challenge));
+                            app.set_player_error(msg.into());
+                        } else {
                             // Que lo intente mpv con su yt-dlp (y muestre su error).
-                            None => st.start_playback(&url_for_play, st.resume_at.take()),
+                            st.start_playback(&url_for_play, st.resume_at.take())
                         }
                     }
                 }
@@ -2277,23 +2290,23 @@ impl State {
     }
 
     /// Repite de otro modo (ver `ytdlp::Mode`) una descarga que ha fallado.
-    fn retry_download(&self, id: i32, error: &str) -> bool {
+    fn retry_download(&self, id: i32, fail: &fail::Fail) -> bool {
         // Un fracaso por subtítulos no cambia de modo: se degrada a
         // «sin subtítulos» EN EL MISMO modo, una sola vez por ejecución.
         let decision = self.entries.borrow_mut().get_mut(&id).and_then(|e| {
             let (req, url) = e.job.as_ref()?;
-            if let Some(kind) = ytdlp::caption_failure(error) {
-                if kind == ytdlp::CaptionFailure::RateLimited {
+            if let fail::Fail::Captions(kind) = fail {
+                if *kind == ytdlp::CaptionFailure::RateLimited {
                     self.caption_cooldown
                         .set(Some(Instant::now() + CAPTION_COOLDOWN));
                 }
                 if e.captions_dropped.is_some() || !req.wants_captions() {
                     return None;
                 }
-                e.captions_dropped = Some(kind);
-                Some((e.mode, Some(kind)))
+                e.captions_dropped = Some(*kind);
+                Some((e.mode, Some(*kind)))
             } else {
-                let next = self.tools.borrow().next_mode(url, e.mode, error)?;
+                let next = self.tools.borrow().next_mode(url, e.mode, fail)?;
                 e.mode = next;
                 Some((next, None))
             }
@@ -2461,14 +2474,20 @@ impl State {
                 });
                 self.toast(t!("Descarga completada: «{}»", ellipsize(&title, 48)));
             }
-            DlEvent::Failed(msg) => {
-                if self.retry_download(id, &msg) {
+            DlEvent::Failed(fail) => {
+                if self.retry_download(id, &fail) {
                     return;
                 }
-                if net::is_network_error(&msg) {
+                if matches!(fail, fail::Fail::Offline) {
                     net::went_offline();
                 }
-                let msg = ytdlp::friendly_error(&msg, youtube::signed_in()).unwrap_or(msg);
+                let msg = fail::message(
+                    &fail,
+                    &fail::MsgCx {
+                        signed_in: youtube::signed_in(),
+                        via: ytdlp::challenge_vpn(),
+                    },
+                );
                 self.update_download(id, |d| {
                     d.state = DL_ERROR;
                     d.indeterminate = false;

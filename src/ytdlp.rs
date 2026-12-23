@@ -223,41 +223,50 @@ impl Tools {
     }
 
     /// Siguiente modo a probar tras fallar con `mode` (None: no hay arreglo).
-    pub fn next_mode(&self, url: &str, mode: Mode, error: &str) -> Option<Mode> {
+    ///
+    /// La escalera y sus matices son LOS MISMOS que con texto crudo: cada
+    /// variante aporta el fragmento equivalente (`raw_hint`), de modo que las
+    /// listas (cuenta, no-relacionadas) siguen casando igual. Excepciones
+    /// firmadas: los subtítulos degradados (S2) y Offline (sin red) no lanzan
+    /// un reintento que va a fallar otra vez por lo mismo.
+    pub fn next_mode(&self, url: &str, mode: Mode, fail: &crate::fail::Fail) -> Option<Mode> {
+        use crate::fail::Fail;
+        youtube_id(url)?;
         // Un fracaso de subtítulos no es del extractor ni de la sesión: cambiar
         // de modo repite la misma petición throttled. La degradación a
         // «sin subtítulos» vive en el conductor de descargas.
-        if caption_failure(error).is_some() {
+        if matches!(fail, Fail::Captions(_)) {
             return None;
         }
-        const ACCOUNT: [&str; 4] = ["Sign in", "members", "Private video", "inappropriate"];
-        const UNRELATED: [&str; 14] = [
-            "Private video",
-            "members",
-            "Sign in",
-            "terminated",
-            "copyright",
-            "has been removed",
-            "Premieres",
-            "live event",
-            "No space left",
-            "Permission denied",
-            "ffmpeg",
-            "Postprocessing",
-            "resolve",
-            "timed out",
-        ];
-        youtube_id(url)?;
         // Bloqueo («no eres un robot», 403): con la protección, el token.
-        let blocked = is_bot_check(error) || error.contains("403");
+        let blocked = matches!(fail, Fail::Challenge);
         if mode == Mode::Fast && blocked && self.antibot.is_some() && self.qjs.is_some() {
             return Some(Mode::Js);
         }
-        if mode < Mode::Account && ACCOUNT.iter().any(|t| error.contains(t)) && self.has_account() {
+        if mode < Mode::Account
+            && matches!(
+                fail,
+                Fail::SignIn | Fail::Private | Fail::MembersOnly | Fail::AgeRestricted
+            )
+            && self.has_account()
+        {
             return Some(Mode::Account);
         }
-        (mode == Mode::Fast && self.qjs.is_some() && !UNRELATED.iter().any(|t| error.contains(t)))
-            .then_some(Mode::Js)
+        (mode == Mode::Fast
+            && self.qjs.is_some()
+            && !matches!(
+                fail,
+                Fail::Offline
+                    | Fail::SignIn
+                    | Fail::Private
+                    | Fail::MembersOnly
+                    | Fail::Unavailable
+                    | Fail::NotSingleItem
+                    | Fail::Unsupported
+                    | Fail::HelperExit(_)
+                    | Fail::Spawn(_)
+            ))
+        .then_some(Mode::Js)
     }
 
     /// Opciones comunes de yt-dlp para ese modo.
@@ -1532,7 +1541,7 @@ pub fn quality_label(height: u32, fps: u32) -> String {
 /// indica el modo que ha hecho falta. La reproducción y el panel de descargas
 /// comparten el resultado, que además puede estar ya pedido de antemano
 /// (`prefetch`).
-pub fn fetch_info(tools: &Tools, url: &str) -> Result<(VideoInfo, Mode), String> {
+pub fn fetch_info(tools: &Tools, url: &str) -> Result<(VideoInfo, Mode), crate::fail::Fail> {
     if let Some(hit) = cached_info(url) {
         return Ok(hit);
     }
@@ -1657,8 +1666,56 @@ const BOT_CHECK_TTL: Duration = Duration::from_secs(30 * 60);
 /// (ver `vpn_name`).
 static BOT_CHECK: Mutex<Option<(Instant, Option<&'static str>)>> = Mutex::new(None);
 
-pub fn is_bot_check(error: &str) -> bool {
+/// ¿Pide YouTube la comprobación de robots? Sólo para clasificar; el texto
+/// crudo del ayudante no debe salir de este módulo.
+fn is_bot_check(error: &str) -> bool {
     error.contains("not a bot")
+}
+
+/// Clasifica el texto crudo de una avería en [`Fail`].
+///
+/// ÚNICO punto del crate que casa sobre el texto del ayudante. Las variantes
+/// sin mensaje concreto (`Other`) guardan el original dentro.
+pub fn classify(raw: &str) -> crate::fail::Fail {
+    use crate::fail::Fail;
+    if crate::net::is_network_error(raw) {
+        return Fail::Offline;
+    }
+    if let Some(kind) = caption_failure(raw) {
+        return Fail::Captions(kind);
+    }
+    if is_bot_check(raw) || raw.contains("403") {
+        return Fail::Challenge;
+    }
+    if raw.contains("confirm your age") || raw.contains("inappropriate") {
+        return Fail::AgeRestricted;
+    }
+    if raw.contains("Private video") {
+        return Fail::Private;
+    }
+    if raw.contains("members") && raw.contains("channel") {
+        return Fail::MembersOnly;
+    }
+    if [
+        "Video unavailable",
+        "This video is not available",
+        "has been removed",
+    ]
+    .iter()
+    .any(|t| raw.contains(t))
+    {
+        return Fail::Unavailable;
+    }
+    if raw.contains("Sign in") {
+        return Fail::SignIn;
+    }
+    if raw.contains("Premieres") || raw.contains("live event") {
+        return Fail::Unsupported;
+    }
+    if raw.contains("No space left") || raw.contains("ffmpeg") || raw.contains("Postprocessing") {
+        return Fail::HelperExit(raw.trim().to_string());
+    }
+    Fail::Other(raw.trim().to_string())
 }
 
 /// Fracasos al bajar SUBTÍTULOS: nunca merecen perder el vídeo.
@@ -1689,11 +1746,17 @@ pub fn caption_failure(error: &str) -> Option<CaptionFailure> {
 
 /// Toma nota de las comprobaciones de robots. Mira la red: no llamarla en el
 /// hilo de la interfaz.
-fn note_error(error: &str) {
-    if is_bot_check(error) {
+fn note_error(error: &crate::fail::Fail) {
+    if matches!(error, crate::fail::Fail::Challenge) {
         let vpn = vpn_name();
         *BOT_CHECK.lock().unwrap() = Some((Instant::now(), vpn));
     }
+}
+
+/// VPN reconocida en la última comprobación de robots (para el contexto del
+/// mensaje). La guarda [`note_error`]; la compone quien muestra.
+pub fn challenge_vpn() -> Option<&'static str> {
+    BOT_CHECK.lock().unwrap().and_then(|(_, vpn)| vpn)
 }
 
 fn recent_bot_check() -> bool {
@@ -1716,25 +1779,26 @@ fn first_mode(tools: &Tools) -> Mode {
     }
 }
 
-fn fetch_info_uncached(tools: &Tools, url: &str) -> Result<(VideoInfo, Mode), String> {
+fn fetch_info_uncached(tools: &Tools, url: &str) -> Result<(VideoInfo, Mode), crate::fail::Fail> {
     let mut mode = first_mode(tools);
     let mut result = fetch_info_with(tools, url, mode).map(|i| (i, mode));
     let mut retried_v4 = false;
     loop {
-        let error = match &result {
+        // Sin formatos de vídeo: puede que con JavaScript sí los haya (el
+        // siguiente modo). Igual de espera que con un error.
+        let fail = match &result {
             Ok((info, _)) if !info.heights().is_empty() => return result,
-            // Sin formatos de vídeo: puede que con JavaScript sí los haya.
-            Ok(_) => "",
-            Err(e) => e.as_str(),
+            Ok(_) => crate::fail::Fail::NoFormats,
+            Err(f) => f.clone(),
         };
-        note_error(error);
+        note_error(&fail);
         // Sin red por IPv6 (p. ej. al cambiar de red): se repite por IPv4.
-        if !retried_v4 && crate::net::is_network_error(error) && crate::net::ipv6_failed() {
+        if !retried_v4 && matches!(fail, crate::fail::Fail::Offline) && crate::net::ipv6_failed() {
             retried_v4 = true;
             result = fetch_info_with(tools, url, mode).map(|i| (i, mode));
             continue;
         }
-        let Some(next) = tools.next_mode(url, mode, error) else {
+        let Some(next) = tools.next_mode(url, mode, &fail) else {
             return result;
         };
         mode = next;
@@ -1746,21 +1810,24 @@ fn fetch_info_uncached(tools: &Tools, url: &str) -> Result<(VideoInfo, Mode), St
     }
 }
 
-fn fetch_info_with(tools: &Tools, url: &str, mode: Mode) -> Result<VideoInfo, String> {
+fn fetch_info_with(tools: &Tools, url: &str, mode: Mode) -> Result<VideoInfo, crate::fail::Fail> {
     if let Some(result) = worker_extract(tools, mode, url) {
         return result;
     }
-    let mut cmd = tools.command(mode, tools.session_bearer(mode))?;
+    let mut cmd = tools
+        .command(mode, tools.session_bearer(mode))
+        .map_err(crate::fail::Fail::Spawn)?;
     cmd.arg("-J").args(EXTRACT_ARGS).args(["--", url]);
     let out = cmd
         .output()
-        .map_err(|e| t!("No se pudo ejecutar yt-dlp: {}", e))?;
+        .map_err(|e| crate::fail::Fail::Spawn(e.to_string()))?;
     if !out.status.success() {
-        return Err(last_error(&String::from_utf8_lossy(&out.stderr))
-            .unwrap_or_else(|| t!("yt-dlp terminó con {}", out.status)));
+        let raw = last_error(&String::from_utf8_lossy(&out.stderr))
+            .unwrap_or_else(|| out.status.to_string());
+        return Err(classify(&raw));
     }
     let info = serde_json::from_slice::<VideoInfo>(&out.stdout)
-        .map_err(|e| t!("Respuesta de yt-dlp no válida: {}", e))?;
+        .map_err(|e| crate::fail::Fail::BadResponse(e.to_string()))?;
     check_kind(info)
 }
 
@@ -1770,9 +1837,9 @@ fn fetch_info_with(tools: &Tools, url: &str, mode: Mode) -> Result<VideoInfo, St
 /// lista HLS de YouTube, que sólo tiene los últimos minutos.
 const EXTRACT_ARGS: [&str; 2] = ["--flat-playlist", "--live-from-start"];
 
-fn check_kind(mut info: VideoInfo) -> Result<VideoInfo, String> {
+fn check_kind(mut info: VideoInfo) -> Result<VideoInfo, crate::fail::Fail> {
     if info.kind.as_deref().is_some_and(|k| k != "video") {
-        return Err(t!("Es una lista de reproducción o un canal: abre un vídeo concreto").into());
+        return Err(crate::fail::Fail::NotSingleItem);
     }
     // Las traducciones automáticas a ~150 idiomas ocupan ~0,5 MB y sólo se
     // usan la original y la del idioma de la interfaz (ver `subtitle_tracks`).
@@ -2042,7 +2109,11 @@ struct WorkerReply {
 
 /// Extrae con el yt-dlp residente. None: no está disponible (p. ej. yt-dlp no
 /// es un módulo de Python); entonces se usa la línea de órdenes.
-fn worker_extract(tools: &Tools, mode: Mode, url: &str) -> Option<Result<VideoInfo, String>> {
+fn worker_extract(
+    tools: &Tools,
+    mode: Mode,
+    url: &str,
+) -> Option<Result<VideoInfo, crate::fail::Fail>> {
     let bin = tools.ytdlp.clone()?;
     let mut args = tools.args(mode);
     args.extend(EXTRACT_ARGS.map(String::from));
@@ -2079,7 +2150,7 @@ fn worker_extract(tools: &Tools, mode: Mode, url: &str) -> Option<Result<VideoIn
             let e = reply
                 .error
                 .unwrap_or_else(|| t!("yt-dlp no devolvió información").into());
-            Err(last_error(&e).unwrap_or(e))
+            Err(classify(&last_error(&e).unwrap_or(e)))
         }
     })
 }
@@ -2144,44 +2215,6 @@ fn vpn_of_route(route: &str) -> Option<&'static str> {
     } else {
         None
     }
-}
-
-/// Explicación de los errores más comunes de YouTube (yt-dlp los da en
-/// inglés y con instrucciones para la línea de órdenes). None: es otro, o
-/// puede que con el yt-dlp de mpv sí funcione.
-pub fn friendly_error(e: &str, signed_in: bool) -> Option<String> {
-    let msg = if crate::net::is_network_error(e) {
-        t!("Sin conexión a Internet. Lo que tengas descargado se puede ver igualmente.")
-    } else if is_bot_check(e) {
-        let base = if signed_in {
-            t!("YouTube pide confirmar que no eres un robot y no ha aceptado tu sesión para este vídeo. Prueba de nuevo dentro de un rato.")
-        } else {
-            t!("YouTube pide confirmar que no eres un robot desde tu conexión. Con tu cuenta se puede ver: inicia sesión y se reintentará.")
-        };
-        let vpn = BOT_CHECK.lock().unwrap().and_then(|(_, vpn)| vpn);
-        return Some(match vpn {
-            Some(vpn) => t!("{}\n\nTu conexión sale por {}: sus direcciones las comparten muchos usuarios y YouTube desconfía de ellas. Sin ella para YouTube (o desactivándola un momento) no lo pedirá.", base, vpn),
-            None => base.to_string(),
-        });
-    } else if e.contains("confirm your age") || e.contains("inappropriate") {
-        t!("Vídeo con restricción de edad. Para verlo hace falta la sesión de un navegador (menú → «Iniciar sesión con Google…» → «Usar la sesión de un navegador de este equipo»).")
-    } else if e.contains("Private video") {
-        t!("Es un vídeo privado.")
-    } else if e.contains("members") && e.contains("channel") {
-        t!("Vídeo exclusivo para los miembros del canal.")
-    } else if [
-        "Video unavailable",
-        "This video is not available",
-        "has been removed",
-    ]
-    .iter()
-    .any(|t| e.contains(t))
-    {
-        t!("Este vídeo no está disponible.")
-    } else {
-        return None;
-    };
-    Some(msg.into())
 }
 
 // ---------------------------------------------------------------------------
@@ -2468,7 +2501,7 @@ pub enum DlEvent {
     },
     PostProcess(String),
     Finished(Option<PathBuf>),
-    Failed(String),
+    Failed(crate::fail::Fail),
     Cancelled,
 }
 
@@ -2623,10 +2656,11 @@ pub fn spawn_download(
                     .unwrap()
                     .take()
                     .unwrap_or_else(|| t!("yt-dlp terminó con {}", s));
-                note_error(&msg);
-                on_event(DlEvent::Failed(msg))
+                let fail = classify(&msg);
+                note_error(&fail);
+                on_event(DlEvent::Failed(fail))
             }
-            Err(e) => on_event(DlEvent::Failed(e.to_string())),
+            Err(e) => on_event(DlEvent::Failed(crate::fail::Fail::Spawn(e.to_string()))),
         }
     });
 
@@ -3222,6 +3256,7 @@ mod tests {
         let url = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
         // Subtítulos throttled: ninguna escalera, en ningún modo.
         let subs = "Unable to download video subtitles for 'es': HTTP Error 429: Too Many Requests";
+        let subs = &classify(subs);
         assert_eq!(tools.next_mode(url, Mode::Fast, subs), None);
         assert_eq!(tools.next_mode(url, Mode::Js, subs), None);
         assert_eq!(tools.next_mode(url, Mode::Account, subs), None);
@@ -3230,17 +3265,20 @@ mod tests {
             tools.next_mode(
                 url,
                 Mode::Fast,
-                "Unable to download video subtitles for 'de': HTTP Error 404"
+                &classify("Unable to download video subtitles for 'de': HTTP Error 404")
             ),
             None
         );
         // Contraste: un 403 del medio SÍ saltaría a Js con antibot disponible.
         assert_eq!(
-            tools.next_mode(url, Mode::Fast, "HTTP Error 403"),
+            tools.next_mode(url, Mode::Fast, &classify("HTTP Error 403")),
             Some(Mode::Js)
         );
         // Y los meses conocidos no cambian: cuenta -> modo cuenta.
-        assert_eq!(tools.next_mode(url, Mode::Fast, "Sign in to confirm"), None);
+        assert_eq!(
+            tools.next_mode(url, Mode::Fast, &classify("Sign in to confirm")),
+            None
+        );
     }
 
     /// La degradación conserva la petición original (caso 13).
@@ -3278,11 +3316,15 @@ mod tests {
         };
         let url = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
         assert_eq!(
-            con_cuenta.next_mode(url, Mode::Fast, "Sign in to confirm your browser"),
+            con_cuenta.next_mode(
+                url,
+                Mode::Fast,
+                &classify("Sign in to confirm your browser")
+            ),
             Some(Mode::Account)
         );
         let subs = "Unable to download video subtitles for 'es': HTTP Error 429: Too Many Requests";
-        assert_eq!(con_cuenta.next_mode(url, Mode::Fast, subs), None);
+        assert_eq!(con_cuenta.next_mode(url, Mode::Fast, &classify(subs)), None);
     }
 
     /// Petición efectiva: el lanzamiento degradado va SIN banderas de
@@ -3405,9 +3447,9 @@ mod tests {
         }
         let fracaso = fracaso.expect("el 1.er lanzamiento debía fallar");
         assert_eq!(
-            caption_failure(&fracaso),
-            Some(CaptionFailure::RateLimited),
-            "{fracaso}"
+            fracaso,
+            crate::fail::Fail::Captions(CaptionFailure::RateLimited),
+            "{fracaso:?}"
         );
 
         // 2.º lanzamiento: MISMO modo, petición degradada -> éxito con fichero.
@@ -3421,7 +3463,7 @@ mod tests {
                         final_ = Some(p);
                         break;
                     }
-                    DlEvent::Failed(msg) => panic!("el 2.º lanzamiento falló: {msg}"),
+                    DlEvent::Failed(msg) => panic!("el 2.º lanzamiento falló: {msg:?}"),
                     _ => {}
                 }
             }
