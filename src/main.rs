@@ -5,6 +5,7 @@
 mod i18n;
 mod account;
 mod config;
+mod creds;
 mod fail;
 mod gtk_theme;
 mod history;

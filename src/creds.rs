@@ -1,0 +1,292 @@
+//! Credenciales POR FUENTE, en disco.
+//!
+//! Contrato S5: este módulo no conoce la red ni acuña sesiones; sólo sabe
+//! dónde vive cada artefacto de cada fuente y cómo leerlo/escribirlo sin
+//! romperlo. Los tokens viven en memoria, en el runtime de la fuente.
+//!
+//! Reglas firmadas:
+//! - Ruta nueva `<config>/creds/<fuente>/<fichero>`. Los nombres sueltos
+//!   históricos (`<config>/youtube-cookies.txt`) siguen leyéndose: se resuelve
+//!   al nuevo si existe, si no al legado. El legado NO se borra en esta
+//!   entrega (un binario antiguo debe seguir funcionando en paralelo).
+//! - Si el legado es más reciente que el nuevo, su contenido se readopta en el
+//!   nuevo antes de devolverlo (el usuario pudo importar con otra copia).
+//! - Escritura atómica: temporal único con 0600, fsync del fichero, rename y
+//!   fsync del directorio. Directorio a 0700.
+//! - Validación en la escritura: se conservan comentarios y cabeceras, se
+//!   recorta BOM y fin de línea, y se rechaza sólo si había filas candidatas y
+//!   ninguna con los 7 campos. Un jar vacío (cero filas) es válido: es el
+//!   estado de «sesión cerrada».
+//! - Cerrar sesión: jar vacío, legado fuera y ayudante residente retirado.
+
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+
+use crate::source_rt::SourceId;
+
+/// Clases de artefacto. Hoy sólo hay una, pero la tabla la fija por fuente.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// Jar de cookies en formato Netscape (el que lee el ayudante por ruta).
+    CookieJar,
+}
+
+pub(crate) struct Artifact {
+    pub(crate) kind: Kind,
+    /// Nombre dentro de `creds/<fuente>/`.
+    pub(crate) file: &'static str,
+    /// Nombre histórico directamente bajo la configuración, si lo hubo.
+    pub(crate) legacy: Option<&'static str>,
+}
+
+/// Tabla por fuente. Añadir una fuente es añadir una fila.
+fn table(id: SourceId) -> &'static [Artifact] {
+    match id {
+        SourceId::Primary => &[Artifact {
+            kind: Kind::CookieJar,
+            file: "cookies.txt",
+            legacy: Some("youtube-cookies.txt"),
+        }],
+    }
+}
+
+fn row(id: SourceId, kind: Kind) -> Option<&'static Artifact> {
+    table(id).iter().find(|a| a.kind == kind)
+}
+
+fn dir_of(base: &Path, id: SourceId) -> PathBuf {
+    base.join("creds").join(fuente(id))
+}
+
+fn fuente(id: SourceId) -> &'static str {
+    match id {
+        SourceId::Primary => "principal",
+    }
+}
+
+/// Ruta vigente del artefacto: la nueva si existe, si no el legado, si no la
+/// nueva (destino por defecto de la primera escritura).
+pub(crate) fn path(id: SourceId, kind: Kind) -> PathBuf {
+    path_in(&crate::util::app_config_dir(), id, kind)
+}
+
+fn path_in(base: &Path, id: SourceId, kind: Kind) -> PathBuf {
+    let Some(a) = row(id, kind) else {
+        return PathBuf::new();
+    };
+    let new = dir_of(base, id).join(a.file);
+    if new.exists() {
+        return new;
+    }
+    match a.legacy {
+        Some(l) => {
+            let old = base.join(l);
+            if old.exists() {
+                return old;
+            }
+        }
+        None => {}
+    }
+    new
+}
+
+/// Lee el artefacto (readopta el legado si es más reciente).
+pub(crate) fn read(id: SourceId, kind: Kind) -> Option<String> {
+    read_in(&crate::util::app_config_dir(), id, kind)
+}
+
+fn read_in(base: &Path, id: SourceId, kind: Kind) -> Option<String> {
+    let a = row(id, kind)?;
+    let new = dir_of(base, id).join(a.file);
+    let legacy = a.legacy.map(|l| base.join(l));
+    if let Some(old) = legacy.filter(|p| p.exists()) {
+        let adoptar = match (new.metadata(), old.metadata()) {
+            (Ok(n), Ok(o)) => match (o.modified(), n.modified()) {
+                (Ok(o), Ok(n)) => o > n,
+                _ => false,
+            },
+            (Err(_), _) => true, // no hay nuevo: se adopta
+            _ => false,
+        };
+        if adoptar {
+            let text = std::fs::read_to_string(&old).ok()?;
+            let _ = write_in(base, id, kind, &text);
+        }
+    }
+    std::fs::read_to_string(&new).ok()
+}
+
+/// Escribe el jar validando filas. Devuelve el error de la primera causa.
+pub(crate) fn write(id: SourceId, kind: Kind, text: &str) -> std::io::Result<()> {
+    write_in(&crate::util::app_config_dir(), id, kind, text)
+}
+
+fn write_in(base: &Path, id: SourceId, kind: Kind, text: &str) -> std::io::Result<()> {
+    let Some(a) = row(id, kind) else {
+        return Err(std::io::Error::new(ErrorKind::NotFound, "artefacto"));
+    };
+    let limpio = validar(a.kind, text)?;
+    let dir = dir_of(base, id);
+    std::fs::create_dir_all(&dir)?;
+    permisos_dir(&dir);
+    let destino = dir.join(a.file);
+    let tmp = dir.join(format!(
+        ".{}.{}.tmp",
+        a.file,
+        crate::source_rt::unique_tag()
+    ));
+    {
+        let mut f = crear_0600(&tmp)?;
+        f.write_all(limpio.as_bytes())?;
+        f.sync_all()?;
+    }
+    if let Err(e) = std::fs::rename(&tmp, &destino) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    fsync_dir(&dir);
+    Ok(())
+}
+
+/// Cierra la sesión de la fuente: jar vacío, legado fuera y ayudante retirado.
+pub(crate) fn sign_out(id: SourceId) -> std::io::Result<()> {
+    sign_out_in(&crate::util::app_config_dir(), id)?;
+    crate::ytdlp::restart_worker();
+    Ok(())
+}
+
+fn sign_out_in(base: &Path, id: SourceId) -> std::io::Result<()> {
+    write_in(base, id, Kind::CookieJar, "")?;
+    if let Some(a) = row(id, Kind::CookieJar) {
+        if let Some(l) = a.legacy {
+            let _ = std::fs::remove_file(base.join(l));
+        }
+    }
+    Ok(())
+}
+
+/// Deja sólo filas de 7 campos con sus comentarios; recorta BOM y CR.
+fn validar(kind: Kind, text: &str) -> std::io::Result<String> {
+    match kind {
+        Kind::CookieJar => {
+            let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+            let mut out = String::with_capacity(text.len());
+            let (mut candidatas, mut validas) = (0usize, 0usize);
+            for linea in text.lines() {
+                let linea = linea.trim_end_matches('\r');
+                let comentario = linea.starts_with('#') && !linea.starts_with("#HttpOnly_");
+                if !comentario && !linea.trim().is_empty() {
+                    candidatas += 1;
+                    if linea.split('\t').count() >= 7 {
+                        validas += 1;
+                    } else {
+                        continue;
+                    }
+                }
+                out.push_str(linea);
+                out.push('\n');
+            }
+            if candidatas > 0 && validas == 0 {
+                return Err(std::io::Error::new(
+                    ErrorKind::InvalidData,
+                    "ninguna fila de cookies válida",
+                ));
+            }
+            Ok(out)
+        }
+    }
+}
+
+fn crear_0600(p: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(p)
+}
+
+fn permisos_dir(p: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700));
+}
+
+fn fsync_dir(p: &Path) {
+    if let Ok(d) = std::fs::File::open(p) {
+        let _ = d.sync_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const JAR: &str = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tabc\n";
+
+    fn id() -> SourceId {
+        SourceId::Primary
+    }
+
+    #[test]
+    fn valida_filas_y_conserva_comentarios() {
+        let out = validar(Kind::CookieJar, JAR).unwrap();
+        assert!(out.contains("# Netscape"));
+        assert!(out.contains("SID\tabc"));
+        let bom = validar(Kind::CookieJar, "\u{feff}.y\tR\t/\tF\t0\tA\tb\r\n").unwrap();
+        assert!(!bom.starts_with('\u{feff}'));
+        assert!(!bom.contains('\r'));
+    }
+
+    #[test]
+    fn rechaza_si_hay_candidatas_y_ninguna_valida() {
+        let e = validar(Kind::CookieJar, "basura sin campos\n").unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidData);
+    }
+
+    fn base_tmp() -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("creds-test-{}", crate::source_rt::unique_tag()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn escribe_atomico_con_permisos_y_reemplaza_legado_por_lectura() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = base_tmp();
+        std::fs::write(base.join("youtube-cookies.txt"), JAR).unwrap();
+        let leido = read_in(&base, id(), Kind::CookieJar).unwrap();
+        assert!(leido.contains("SID"));
+        let nuevo = dir_of(&base, id()).join("cookies.txt");
+        assert!(nuevo.exists(), "se readoptó el legado en la ruta nueva");
+        let modo = nuevo.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(modo, 0o600);
+        assert_eq!(
+            dir_of(&base, id()).metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let sobrantes = std::fs::read_dir(dir_of(&base, id())).unwrap().count();
+        assert_eq!(sobrantes, 1, "sin temporales abandonados");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cierre_de_jares_y_legado() {
+        let base = base_tmp();
+        std::fs::write(base.join("youtube-cookies.txt"), JAR).unwrap();
+        let _ = read_in(&base, id(), Kind::CookieJar);
+        sign_out_in(&base, id()).unwrap();
+        let nuevo = dir_of(&base, id()).join("cookies.txt");
+        assert_eq!(std::fs::read_to_string(&nuevo).unwrap(), "");
+        assert!(!base.join("youtube-cookies.txt").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn jar_vacio_es_valido() {
+        assert_eq!(validar(Kind::CookieJar, "").unwrap(), "");
+        assert_eq!(
+            validar(Kind::CookieJar, "# sólo comentario\n").unwrap(),
+            "# sólo comentario\n"
+        );
+    }
+}
