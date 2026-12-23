@@ -2522,10 +2522,13 @@ pub fn spawn_download(
 
     let cancelled2 = cancelled.clone();
     std::thread::spawn(move || {
-        // Espera reteniendo el pgid (zombi WNOWAIT) hasta barrer el grupo. El
-        // predicado se lee bajo el cerrojo del registro: una cancelación
-        // lleguada durante la espera no se pierde.
-        let status = crate::proc::reap(group, &mut child, || cancelled2.load(Ordering::SeqCst));
+        // El líder ha muerto pero SIN cosechar: el pgid sigue fijado por el
+        // zombi. Se mata SIEMPRE al resto del grupo —cancelara o no— para que
+        // los lectores de las tuberías lleguen a EOF y los joins no cuelguen
+        // con un descendiente rezagado sujetando stdout/stderr. El estado del
+        // líder (ya zombi) no cambia; la clasificación usa el estado y
+        // `cancelled`, nunca el hecho de matar al grupo.
+        let status = crate::proc::reap(group, &mut child, || true);
         let _ = t_out.join();
         let _ = t_err.join();
         if cancelled2.load(Ordering::SeqCst) {

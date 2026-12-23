@@ -174,7 +174,7 @@ pub fn emergency_sweep() {
 mod tests {
     use super::*;
     use std::os::unix::process::CommandExt;
-    use std::process::Command;
+    use std::process::{Command, Stdio};
 
     fn sleepy(secs: u64) -> (Child, GroupId) {
         let mut cmd = Command::new("sleep");
@@ -205,6 +205,41 @@ mod tests {
         // Pero registrar de nuevo un grupo con otro pgid sigue funcionando.
         let (_c2, g2) = sleepy(60);
         assert!(signal(g2, libc::SIGKILL));
+    }
+
+    #[test]
+    fn salida_natural_con_rezagado_lectores_llegan_a_eof() {
+        // Patrón del waiter de descargas: líder que termina solo y un
+        // descendiente del MISMO grupo sujetando el extremo de escritura de la
+        // tubería. `reap(.., || true)` debe permitir que los joins acaben.
+        let inicio = Instant::now();
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg("echo done; sleep 60 & exit 0");
+        cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+        cmd.process_group(0);
+        let mut child = cmd.spawn().expect("spawn sh");
+        let group = register(child.id() as i32);
+        let stdout = child.stdout.take().unwrap();
+
+        let lector = std::thread::spawn(move || {
+            use std::io::Read;
+            let mut s = String::new();
+            let mut f = stdout;
+            let _ = f.read_to_string(&mut s);
+            s
+        });
+        let status = reap(group, &mut child, || true).expect("reap");
+        let salida = lector.join().expect("lector");
+        let total = inicio.elapsed();
+        assert!(status.success());
+        assert!(salida.contains("done"));
+        assert!(
+            total < Duration::from_secs(10),
+            "los joins colgaron: {total:?}"
+        );
+        // Registro vacío tras cosechar el único grupo de este test.
+        let vacio = { reg().live.contains_key(&group.0) };
+        assert!(!vacio);
     }
 
     #[test]
