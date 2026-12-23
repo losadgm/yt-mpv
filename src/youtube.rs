@@ -174,8 +174,15 @@ pub(crate) fn new_client() -> Client {
     }
 }
 
+/// Cliente de la fuente primaria (envoltorio de [`client_in`]).
 fn client() -> &'static Client {
-    crate::source_rt::primary().client()
+    client_in(crate::source_rt::primary())
+}
+
+/// Cliente de la fuente dada. Los cuerpos que atiendan a varias fuentes
+/// deben usar ésta, no [`client`], para no ocultar la primaria.
+fn client_in(rt: &'static crate::source_rt::Runtime<crate::ytdlp::Worker>) -> &'static Client {
+    rt.client()
 }
 
 fn new_agent(family: ureq::config::IpFamily) -> ureq::Agent {

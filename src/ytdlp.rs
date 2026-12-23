@@ -2136,13 +2136,22 @@ fn worker_extract(
     mode: Mode,
     url: &str,
 ) -> Option<Result<VideoInfo, crate::fail::Fail>> {
+    worker_extract_in(crate::source_rt::primary(), tools, mode, url)
+}
+
+/// Igual que [`worker_extract`] pero sobre el estado de la fuente dada.
+fn worker_extract_in(
+    rt: &'static crate::source_rt::Runtime<Worker>,
+    tools: &Tools,
+    mode: Mode,
+    url: &str,
+) -> Option<Result<VideoInfo, crate::fail::Fail>> {
     let bin = tools.ytdlp.clone()?;
     let mut args = tools.args(mode);
     args.extend(EXTRACT_ARGS.map(String::from));
     let lang = crate::i18n::current();
     let request = serde_json::json!({ "args": args, "url": url, "bearer": tools.session_bearer(mode), "lang": lang, "renew": crate::source_rt::primary().new_visit.swap(false, Ordering::Relaxed) }).to_string();
     let asked = Instant::now();
-    let rt = crate::source_rt::primary();
     let slot_ = rt.slot(crate::source_rt::SourceId::Primary);
     // Relevo por binario/fecha/agotamiento: se saca y se descarta antes.
     drop(slot_.try_take_if(|w, _| {
