@@ -6,6 +6,7 @@
 
 #[allow(dead_code)] // la interfaz empieza a usarlos en S6-5
 pub mod adapter;
+pub mod attempt;
 pub mod cap;
 #[allow(dead_code)]
 pub mod reg;

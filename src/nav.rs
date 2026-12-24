@@ -929,7 +929,15 @@ impl State {
                     .unwrap_or(SearchFilter::All);
                 spawn(
                     Endpoint::Search,
-                    Box::new(move || s.search(&q, filter).map_err(por_texto)),
+                    Box::new(move || {
+                        let aqui = s.id();
+                        crate::source::attempt::intenta(
+                            crate::source::cap::Cap::Search,
+                            aqui,
+                            |a| a.search(&q, filter),
+                        )
+                        .map_err(por_texto)
+                    }),
                 );
             }
             Route::Channel(id) if !query.is_empty() => spawn(
