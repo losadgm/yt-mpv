@@ -350,12 +350,21 @@ enum LoadState {
     Error = 2,
 }
 
+impl Drop for Entry {
+    fn drop(&mut self) {
+        self.cancela.store(true, Ordering::Relaxed);
+    }
+}
+
 pub struct Entry {
     /// Fuente de la que es la página (y de la que se pedirán sus datos).
     source: crate::ids::SourceId,
     /// Petición global con la que se cargó: una respuesta de otra petición no
     /// vale aunque coincida la generación de la lista.
     peticion: u64,
+    /// Cancelación de ESTA carga: se levanta al recargar la entrada o al
+    /// soltarla. Es suya, no global: recargar otra entrada no la cancela.
+    cancela: std::sync::Arc<std::sync::atomic::AtomicBool>,
     route: Route,
     tab: usize,
     list: CardList,
@@ -398,6 +407,7 @@ impl Nav {
         self.entries.push(Entry {
             source,
             peticion: 0,
+            cancela: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             route,
             tab,
             list: CardList::new(),
@@ -852,11 +862,14 @@ impl State {
         // Carga nueva: la anterior queda cancelada (el intento entre fuentes lo
         // mira entre candidato y candidato).
         let marca = self.cancela.fetch_add(1, Ordering::SeqCst);
-        let (route, tab, gen, params, query) = {
+        let (route, tab, gen, params, query, token) = {
             let mut nav = self.nav.borrow_mut();
             let Some(e) = nav.current_mut() else { return };
             let gen = e.list.restart();
             e.peticion = marca;
+            // La carga anterior de ESTA entrada queda cancelada.
+            e.cancela.store(true, Ordering::SeqCst);
+            e.cancela = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             e.state = LoadState::Loading;
             e.continuation = None;
             (
@@ -865,12 +878,12 @@ impl State {
                 gen,
                 e.tabs.get(e.tab).map(|t| t.params.clone()),
                 e.query.clone(),
+                e.cancela.clone(),
             )
         };
         self.show_entry();
         self.app().set_browse_scroll(0.0);
         let s = self.src_aqui();
-        let cancela = self.cancela.clone();
 
         let spawn = |endpoint: Endpoint, f: Box<dyn FnOnce() -> Result<Page, String> + Send>| {
             background(f, move |st, result| {
@@ -941,11 +954,10 @@ impl State {
                 spawn(
                     Endpoint::Search,
                     Box::new(move || {
-                        let cancela = cancela.clone();
                         crate::source::attempt::intenta(
                             crate::source::cap::Cap::Search,
                             s.id(),
-                            || cancela.load(Ordering::SeqCst) != marca,
+                            || token.load(Ordering::SeqCst),
                             Instant::now() + Duration::from_secs(12),
                             |a, _plazo| a.search(&q, filter),
                         )
@@ -1033,11 +1045,10 @@ impl State {
                 Ok(page) => {
                     // Si respondió otra fuente (intento entre fuentes), la
                     // página pasa a ser suya: al volver aquí se sigue en ella.
+                    // La fuente vencedora se queda en la ENTRADA; la preferida
+                    // no se mueve por un fallo pasajero.
                     if page.source != e.source {
                         e.source = page.source;
-                        if current {
-                            self.source.set(page.source);
-                        }
                     }
                     if !append {
                         // Las pestañas del inicio son las de la app, aunque la

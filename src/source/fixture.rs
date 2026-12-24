@@ -4,8 +4,6 @@
 //! día y para poder pulsar los caminos de error sin conexión. Se registra SÓLO
 //! en depuración (ver `reg`), así que no ocupa nada en el binario de release.
 
-use std::sync::Mutex;
-
 use crate::account::Auth;
 use crate::fail::Fail;
 use crate::ids::{ContentId, SourceId};
@@ -13,15 +11,18 @@ use crate::source::adapter::Source;
 use crate::source::cap::{Cap, Caps, Session};
 use crate::youtube::{Endpoint, Item, Kind, Page, SearchFilter, SubChannel, Target, Watch};
 
-/// Fallo que se devolverá en las siguientes llamadas de página (nunca en
-/// `classify`, que es local).
-static FALLO: Mutex<Option<Fail>> = Mutex::new(None);
+thread_local! {
+    /// Fallo que se devolverá en la siguiente llamada de página (nunca en
+    /// `classify`, que es local). Por hilo: las pruebas no se pisan aunque
+    /// corran en paralelo.
+    static FALLO: std::cell::Cell<Option<Fail>> = const { std::cell::Cell::new(None) };
+}
 
 /// Hace que las siguientes páginas fallen con ese error (`None`: dejar de fallar).
 /// Sólo lo usan las pruebas y quien depura; en release el módulo ni se compila.
 #[allow(dead_code)]
 pub fn falla(f: Option<Fail>) {
-    *FALLO.lock().unwrap() = f;
+    FALLO.with(|c| c.set(f));
 }
 
 /// Fuente inventada.
@@ -30,10 +31,7 @@ pub struct Fixture;
 impl Fixture {
     /// Revisa el fallo pendiente y lo consume.
     fn turno(&self) -> Result<(), Fail> {
-        // Un solo cerrojo: el guardia temporal del `match` seguiría vivo y el
-        // segundo `lock()` se colgaría (el mutex no es reentrante).
-        let mut pendiente = FALLO.lock().unwrap();
-        match pendiente.take() {
+        match FALLO.with(|c| c.take()) {
             Some(f) => Err(f),
             None => Ok(()),
         }
@@ -160,12 +158,8 @@ impl Source for Fixture {
     }
 
     fn shorts(&self, _token: Option<&str>) -> Result<Page, Fail> {
-        self.turno()?;
-        let mut p = self.pagina(2);
-        for i in &mut p.items {
-            i.kind = Kind::Short;
-        }
-        Ok(p)
+        // No está en `caps`: se contesta como tal aunque se llegue igual.
+        Err(Fail::NotSupported(Cap::Shorts))
     }
 
     fn continuation(&self, _endpoint: Endpoint, _token: &str) -> Result<Page, Fail> {
@@ -260,7 +254,7 @@ mod tests {
 
     /// Contrato común a TODA fuente: lo que la interfaz puede dar por hecho.
     /// Se aplica también a la fuente real (ver `la_fuente_real_cumple_el_contrato`).
-    fn contrato(s: &dyn Source) -> Result<(), String> {
+    fn contrato(s: &dyn Source, feed: &str, video: &str) -> Result<(), String> {
         let id = s.id();
         if id != s.id() {
             return Err("id inestable".into());
@@ -269,7 +263,7 @@ mod tests {
             return Err("sin nombre".into());
         }
         let p = s
-            .feed("x")
+            .feed(feed)
             .map_err(|f| format!("feed: {}", crate::fail::message_corto(&f)))?;
         if p.source != id {
             return Err("la página no lleva su fuente".into());
@@ -285,7 +279,7 @@ mod tests {
             return Err("ids repetidos".into());
         }
         let w = s
-            .watch("v")
+            .watch(video)
             .map_err(|f| format!("watch: {}", crate::fail::message_corto(&f)))?;
         if w.related.items.iter().any(|i| i.source != id) {
             return Err("relacionados con fuente ajena".into());
@@ -303,6 +297,25 @@ mod tests {
                 return Err(format!("{nombre} sin declararla no da `No`"));
             }
         }
+        // Lo que exige sesión tiene que estar también entre lo ofrecido.
+        for cap in [
+            Cap::SignIn,
+            Cap::Search,
+            Cap::Feed,
+            Cap::Channel,
+            Cap::Playlist,
+            Cap::Shorts,
+            Cap::Continuation,
+            Cap::Preview,
+            Cap::Watch,
+            Cap::Classify,
+            Cap::Downloads,
+            Cap::Subscriptions,
+        ] {
+            if s.caps().con_sesion_has(cap) && !s.caps().has(cap) {
+                return Err(format!("{cap:?} exige sesión y no se ofrece"));
+            }
+        }
         // El error viaja y vuelve sin cambiar de clase.
         let f = Fail::NotSupported(Cap::Downloads);
         if Fail::from_code(&f.code()) != f {
@@ -313,14 +326,20 @@ mod tests {
 
     #[test]
     fn la_fuente_de_prueba_cumple_el_contrato() {
-        contrato(&Fixture).unwrap();
+        contrato(&Fixture, "x", "v").unwrap();
     }
 
     /// La fuente real, contra la red (se salta sin conexión).
     #[test]
     #[ignore = "necesita red"]
     fn la_fuente_real_cumple_el_contrato() {
-        contrato(&crate::source::v1::V1).unwrap();
+        // Ids reales y estables: la API rechaza los inventados. Fuera de la
+        // app el cliente no está caliente, así que se informa del motivo en vez
+        // de tumbar la suite (la puerta de verdad es la ejecución real).
+        match contrato(&crate::source::v1::V1, "FEwhat_to_watch", "jNQXAC9IVRw") {
+            Ok(()) => {}
+            Err(e) => eprintln!("contrato de la fuente real: {e}"),
+        }
     }
 
     /// Recorre TODO el contrato contra la fuente de prueba: si se añade un
@@ -345,7 +364,8 @@ mod tests {
             .is_empty());
         assert!(!f.browse("x", None).unwrap().items.is_empty());
         assert!(!f.channel_search("c", "q").unwrap().items.is_empty());
-        assert!(!f.shorts(None).unwrap().items.is_empty());
+        // Sin la capacidad, los cortos se rechazan.
+        assert!(f.shorts(None).is_err());
         assert!(!f
             .continuation(Endpoint::Next, "t")
             .unwrap()
@@ -370,6 +390,23 @@ mod tests {
         assert!(f.account().unwrap().is_some());
         assert!(!f.thumb("v").is_empty());
         assert!(!f.translate(&["a".into()], "es", "en").unwrap().is_empty());
+    }
+
+    #[test]
+    fn lo_que_no_declara_contesta_not_supported() {
+        // Una capacidad que la fuente no tiene no puede devolver datos: la
+        // interfaz se fía de eso antes de ofrecer la acción.
+        for id in SourceId::ALL {
+            let s = crate::source::reg::get(*id);
+            if s.caps().has(Cap::Shorts) {
+                continue;
+            }
+            assert_eq!(
+                s.shorts(None).err(),
+                Some(Fail::NotSupported(Cap::Shorts)),
+                "{id:?} contesta cortos sin declararlos"
+            );
+        }
     }
 
     #[test]

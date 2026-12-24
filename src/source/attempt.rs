@@ -111,11 +111,23 @@ pub fn intenta<T>(
     actual: SourceId,
     cancelled: impl Fn() -> bool,
     deadline: Instant,
+    f: impl FnMut(&'static dyn Source, Instant) -> Result<T, Fail>,
+) -> Result<Answer<T>, Fail> {
+    intenta_en(cap, &orden(cap, actual), cancelled, deadline, f)
+}
+
+/// Igual, con los candidatos dados (para pruebas de orden y de plazo).
+pub fn intenta_en<T>(
+    cap: Cap,
+    candidatas: &[&'static dyn Source],
+    cancelled: impl Fn() -> bool,
+    deadline: Instant,
     mut f: impl FnMut(&'static dyn Source, Instant) -> Result<T, Fail>,
 ) -> Result<Answer<T>, Fail> {
     let mut skipped: Vec<(SourceId, Fail)> = Vec::new();
     let mut falta_sesion = false;
-    for fuente in orden(cap, actual) {
+    let mut plazo_gastado = false;
+    for fuente in candidatas {
         if cancelled() {
             return Err(Fail::Cancelled);
         }
@@ -124,9 +136,10 @@ pub fn intenta<T>(
             continue;
         }
         if !skipped.is_empty() && Instant::now() >= deadline {
+            plazo_gastado = true;
             break;
         }
-        match f(fuente, deadline) {
+        match f(*fuente, deadline) {
             Ok(value) => {
                 return Ok(Answer {
                     source: fuente.id(),
@@ -142,8 +155,10 @@ pub fn intenta<T>(
             }
         }
     }
+    // Precedencia: primer fallo, luego el plazo gastado, luego la sesión.
     Err(match skipped.into_iter().next() {
         Some((_, primero)) => primero,
+        None if plazo_gastado => Fail::TimedOut,
         None if falta_sesion => Fail::SignIn,
         None => Fail::NotSupported(cap),
     })
@@ -189,11 +204,34 @@ mod tests {
 
     #[test]
     fn devuelve_el_primer_fallo_no_el_ultimo() {
-        let r: Result<Answer<u8>, Fail> = intenta(
+        // Dos candidatos: la prueba (falla con TimedOut) y la real (Challenge).
+        let dos = [reg::get(SourceId::Fixture), reg::get(SourceId::V1)];
+        let r: Result<Answer<u8>, Fail> = intenta_en(
             Cap::Search,
-            SourceId::V1,
+            &dos,
             || false,
             lejos(),
+            |s, _| {
+                if s.id() == SourceId::Fixture {
+                    Err(Fail::TimedOut)
+                } else {
+                    Err(Fail::Challenge)
+                }
+            },
+        );
+        assert_eq!(r.err(), Some(Fail::TimedOut), "se quedó con el último");
+    }
+
+    #[test]
+    fn el_plazo_gastado_sin_fallos_da_tiempo_agotado() {
+        // Un candidato que falta sesión (se salta) y otro al que no se llega
+        // porque el plazo ya pasó.
+        let dos = [reg::get(SourceId::Fixture), reg::get(SourceId::V1)];
+        let r: Result<Answer<u8>, Fail> = intenta_en(
+            Cap::Search,
+            &dos,
+            || false,
+            Instant::now(),
             |_, _| Err(Fail::TimedOut),
         );
         assert_eq!(r.err(), Some(Fail::TimedOut));

@@ -166,6 +166,11 @@ impl Caps {
         }
     }
 
+    /// ¿Exige cuenta iniciada en ESTA fuente?
+    pub const fn con_sesion_has(self, cap: Cap) -> bool {
+        self.con_sesion & bits_of(cap) != 0
+    }
+
     /// ¿La fuente declara la capacidad? No mira la cuenta: para eso,
     /// [`availability`].
     pub const fn has(self, cap: Cap) -> bool {

@@ -48,6 +48,19 @@ const INTERFAZ: &[&str] = &[
     "src/thumbs.rs",
 ];
 
+/// Tope de `SourceId::default()` por fichero de interfaz (la fuente cableada
+/// por omisión también es una atadura; se congela igual).
+const OMISION: &[(&str, usize)] = &[("src/nav.rs", 1), ("src/main.rs", 5), ("src/sidebar.rs", 1)];
+
+#[test]
+fn la_omision_de_fuente_no_crece() {
+    for (ruta, tope) in OMISION {
+        let texto = fs::read_to_string(Path::new(ruta)).expect("falta el fichero");
+        let n = texto.matches("SourceId::default()").count();
+        assert!(n <= *tope, "{ruta}: {n} > {tope} omisiones");
+    }
+}
+
 #[test]
 fn la_interfaz_no_nombra_la_fuente_concreta() {
     // `SourceId::default()` sí; `SourceId::V1` en un fichero de interfaz es la

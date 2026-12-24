@@ -31,6 +31,10 @@ macro_rules! fuentes {
             /// Todas las fuentes compiladas, en orden.
             pub const ALL: &'static [SourceId] = &[ $( $(#[$m])* SourceId::$v, )+ ];
 
+            /// Claves de TODAS las fuentes, compiladas o no en esta
+            /// compilación: un prefijo así es de fuente aunque aquí no exista.
+            pub const RESERVADAS: &'static [&'static str] = &[ $( $k, )+ ];
+
             /// Clave corta para serializar. Jamás «http», «https» ni «file»: un
             /// prefijo así colisionaría con URLs guardadas en el futuro.
             pub const fn key(self) -> &'static str {
@@ -90,6 +94,21 @@ impl From<&str> for ContentId {
     }
 }
 
+/// Prefijo de fuente que ESTA compilación no conoce (p. ej. el de prueba en
+/// un binario de release): se conserva tal cual y no se resuelve.
+fn prefijo_ajeno(id: &str) -> Option<&str> {
+    let (k, _) = id.split_once(':')?;
+    (SourceId::RESERVADAS.contains(&k) && SourceId::from_key(k).is_none()).then_some(k)
+}
+
+impl ContentId {
+    /// ¿Viene de una fuente que esta compilación no tiene? Entonces se guarda
+    /// y se devuelve verbatim, pero no se puede resolver.
+    pub fn inerte(&self) -> bool {
+        prefijo_ajeno(&self.id).is_some()
+    }
+}
+
 impl From<String> for ContentId {
     fn from(s: String) -> Self {
         s.split_once(':')
@@ -108,6 +127,12 @@ impl From<String> for ContentId {
 
 impl From<ContentId> for String {
     fn from(c: ContentId) -> String {
+        // Un prefijo de fuente que esta compilación no conoce se devuelve
+        // verbatim (el id ya lo trae): así un dato de otra compilación no se
+        // reescribe con nuestra fuente por delante.
+        if c.inerte() {
+            return c.id;
+        }
         // Cualquier id con dos puntos se escapa con prefijo: un id desnudo no
         // lleva nunca «:», así que la forma de cadena no depende de qué claves
         // conozca ESTA compilación (prefijos desconocidos incluidos).
@@ -325,5 +350,21 @@ mod tests {
         // No-URLs y extras: nada.
         assert!(parse("https://example.org/watch?v=jNQXAC9IVRw").is_none());
         assert!(parse("https://www.youtube.com/playlist?list=PL123").is_none());
+    }
+
+    #[test]
+    fn un_prefijo_de_otra_compilacion_se_conserva_y_no_se_resuelve() {
+        // `fx` es de la fuente de prueba: con `cfg` fuera, en release no se
+        // conoce, pero sigue siendo un prefijo de fuente y no se reescribe.
+        let c = ContentId::from("fx:abc".to_string());
+        assert_eq!(String::from(c.clone()), "fx:abc", "se reescribió");
+        if SourceId::from_key("fx").is_none() {
+            assert!(c.inerte());
+            assert_eq!(c.source, SourceId::LEGACY);
+        }
+        // Un id desnudo sigue siendo del histórico y también vuelve tal cual.
+        let d = ContentId::from("abc".to_string());
+        assert_eq!(String::from(d.clone()), "abc");
+        assert!(!d.inerte());
     }
 }
