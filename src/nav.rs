@@ -520,11 +520,21 @@ impl State {
         self.config.borrow().hide_shorts
     }
 
+    /// ¿La fuente en curso ofrece esta acción AHORA? (Con sesión, sin ella o
+    /// nunca: lo resuelve el adaptador, no la interfaz.)
+    pub fn ofrece(&self, cap: crate::source::cap::Cap) -> bool {
+        self.src().availability(cap) == crate::source::cap::Availability::Si
+    }
+
     /// Si se ofrece esa pestaña de Inicio (posición en `HOME_TABS`).
     fn home_tab_visible(&self, tab: usize) -> bool {
+        use crate::source::cap::Cap;
         match HOME_TABS[tab].1 {
-            HomeSource::ForYou => self.src().signed_in(),
-            HomeSource::Shorts => !self.hide_shorts(),
+            HomeSource::ForYou => self.ofrece(Cap::Feed),
+            HomeSource::Shorts => self.ofrece(Cap::Shorts) && !self.hide_shorts(),
+            // Suscripciones: la fuente las tiene y hay sesión; sin sesión queda
+            // la lista de canales seguidos, que no necesita cuenta.
+            HomeSource::Subscriptions => self.ofrece(Cap::Subscriptions) || self.src().signed_in(),
             _ => true,
         }
     }
@@ -1648,7 +1658,10 @@ impl State {
         self.stop_preview();
         // Sin aceleración gráfica no: redibujar la ventana a cada fotograma
         // ocupa medio procesador.
-        if self.costly_redraw() || crate::net::offline() {
+        if self.costly_redraw()
+            || crate::net::offline()
+            || !self.ofrece(crate::source::cap::Cap::Preview)
+        {
             return;
         }
         let Some(item) = item.filter(|i| i.kind == Kind::Video && !i.live) else {

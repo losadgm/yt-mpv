@@ -3873,6 +3873,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     app.on_download_video(|| {
         with_state(|st| {
+            // La fuente abierta tiene que saber descargar.
+            if !st.ofrece(crate::source::cap::Cap::Downloads) {
+                st.toast(crate::fail::texto(&fail::Fail::NotSupported(
+                    crate::source::cap::Cap::Downloads,
+                )));
+                return;
+            }
             let app = st.app();
             let max_height = st
                 .quality_heights
@@ -3908,6 +3915,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     app.on_download_audio(|| {
         with_state(|st| {
+            // La fuente abierta tiene que saber descargar.
+            if !st.ofrece(crate::source::cap::Cap::Downloads) {
+                st.toast(crate::fail::texto(&fail::Fail::NotSupported(
+                    crate::source::cap::Cap::Downloads,
+                )));
+                return;
+            }
             let app = st.app();
             let format = st
                 .audio_choices
@@ -3928,6 +3942,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     app.on_download_format(|id, video_only| {
         with_state(|st| {
+            // La fuente abierta tiene que saber descargar.
+            if !st.ofrece(crate::source::cap::Cap::Downloads) {
+                st.toast(crate::fail::texto(&fail::Fail::NotSupported(
+                    crate::source::cap::Cap::Downloads,
+                )));
+                return;
+            }
             let metadata = st.app().get_embed_meta();
             st.start_download(DownloadRequest::Format {
                 format_id: id.to_string(),
