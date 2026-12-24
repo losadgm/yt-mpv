@@ -69,6 +69,17 @@ pub fn signal(id: GroupId, sig: i32) -> bool {
     }
 }
 
+/// `SIGKILL` a TODOS los grupos inscritos. Red de seguridad de la salida: cubre
+/// al que un barrido dejó tomado sin llegar a matarlo. Devuelve cuántos grupos
+/// había.
+pub fn kill_registered() -> usize {
+    let pids: Vec<i32> = reg().live.values().copied().collect();
+    for p in &pids {
+        killpg(*p, libc::SIGKILL);
+    }
+    pids.len()
+}
+
 /// Olvida el grupo (ya cosechado). Un `kill` posterior no debe señalizar un
 /// pgid que el SO puede haber reutilizado.
 pub fn forget(id: GroupId) {

@@ -184,13 +184,25 @@ fn quitar(p: &Path) -> std::io::Result<()> {
 }
 
 impl Alcance {
-    /// Ruta existente que hay que usar, o el destino de la primera escritura.
-    /// OJO: puede devolver el legado sin pasar por `read`, es decir sin
-    /// validar y sin aplicar «gana el más reciente». Los llamadores la usan
-    /// para ABRIR (ruta del ayudante), no para leer contenido.
+    /// Ruta que hay que usar para ABRIR (ruta del ayudante), manda el más
+    /// reciente igual que en la lectura. No valida el contenido: para eso está
+    /// `read`.
     fn path(&self, a: &Artifact) -> PathBuf {
         let new = self.dir.join(a.file);
         if new.exists() {
+            let old = self.legado(a).filter(|p| p.exists());
+            if let Some(old) = old {
+                // Sólo cede ante el legado si de verdad es más reciente.
+                let tiempos = (
+                    old.metadata().and_then(|m| m.modified()),
+                    new.metadata().and_then(|m| m.modified()),
+                );
+                if let (Ok(o), Ok(n)) = tiempos {
+                    if o > n {
+                        return old;
+                    }
+                }
+            }
             return new;
         }
         match self.legado(a) {
@@ -214,21 +226,25 @@ impl Alcance {
         // La fecha ANTES del contenido: si el legado se reescribe entre medias,
         // el texto que copiamos es el de antes y no debe llevar la fecha nueva.
         let t = old.metadata().and_then(|m| m.modified()).ok()?;
-        let mas_nuevo = match new.metadata().and_then(|m| m.modified()) {
-            Ok(n) => t > n,
-            // Cualquier duda sobre el nuevo se resuelve adoptando, salvo que
-            // exista y sí tenga fecha: entonces manda el nuevo.
-            Err(_) => true,
-        };
-        if !mas_nuevo && new.exists() {
-            return None;
+        match new.metadata().and_then(|m| m.modified()) {
+            // El nuevo es igual o más reciente: decide él.
+            Ok(n) if t <= n => return None,
+            // Duda sin `NotFound` (permiso): manda el nuevo, que se acaba de
+            // escribir; adoptar aquí pisaría uno más reciente con uno viejo.
+            Err(e) if e.kind() != ErrorKind::NotFound => return None,
+            // O el legado es más nuevo, o el nuevo no está: se adopta.
+            _ => {}
         }
         let bruto = std::fs::read_to_string(&old).ok()?; // ilegible: cae al nuevo
         let limpio = validar(a.kind, &bruto).ok()?;
         match self.publicar(a, &limpio, Some(t)) {
             Ok(()) => Some(limpio),
-            // El legado desapareció mientras copiábamos: que decida el nuevo.
-            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            // Sólo si el legado desapareció de verdad: que decida el nuevo.
+            // (Un `NotFound` de `crear_0600` o del `rename` no dice que el
+            // legado se haya ido, y el texto que traemos es bueno.)
+            Err(e) if e.kind() == ErrorKind::NotFound && matches!(old.try_exists(), Ok(false)) => {
+                None
+            }
             // Publicar falló, pero el texto es bueno: la sesión sigue viva
             // aunque no persista (disco lleno, configuración de sólo lectura).
             Err(_) => Some(limpio),
@@ -276,16 +292,32 @@ impl Alcance {
                     "el legado desapareció",
                 ));
             }
-            if let Some(t) = exacto.or(suelo) {
-                let t = t.max(std::time::SystemTime::now());
-                // Sólo se toca la fecha si hace falta: hay sistemas de ficheros
-                // que la rechazan y no queremos tumbar la escritura por gusto.
-                if f.metadata()?.modified()? < t {
+            match (exacto, suelo) {
+                // Adopción: la fecha es la del texto copiado, ni un ápice más
+                // (subirla al `now` dejaría al contenido viejo ganando a un
+                // legado reescrito mientras copiábamos).
+                (Some(t), _) => {
                     f.set_times(std::fs::FileTimes::new().set_modified(t))?;
-                    if f.metadata()?.modified()? < t {
+                    if f.metadata()?.modified()? > t {
+                        return Err(std::io::Error::other("la fecha superó al legado"));
+                    }
+                }
+                // Escritura normal: nunca por debajo del legado. Dos intentos
+                // con margen porque un sistema de ficheros de grano grueso
+                // puede truncar el valor por abajo y dejarnos en fallo en cada
+                // escritura.
+                (None, Some(s)) => {
+                    for t in [s, s + std::time::Duration::from_secs(2)] {
+                        if f.metadata()?.modified()? >= s {
+                            break;
+                        }
+                        f.set_times(std::fs::FileTimes::new().set_modified(t))?;
+                    }
+                    if f.metadata()?.modified()? < s {
                         return Err(std::io::Error::other("la fecha no subió"));
                     }
                 }
+                (None, None) => {}
             }
             f.sync_all()?;
             drop(f);
@@ -300,22 +332,27 @@ impl Alcance {
     }
 
     fn sign_out(&self, a: &Artifact) -> std::io::Result<()> {
+        let jar = self.dir.join(a.file);
         let cerrado = self.publicar(a, "", None);
-        // Aunque publicar el vacío falle, el legado se borra: es lo que impide
-        // que un arranque posterior readopte la sesión que se cierra.
-        if let Some(old) = self.legado(a) {
-            quitar(&old)?;
-            if let Some(d) = old.parent() {
-                fsync_dir(d);
-            }
-        }
-        if cerrado.is_err() {
-            // Sin legado ya no hay duda de a quién pertenece nada: mejor ningún
-            // jar que uno con la sesión abierta.
-            quitar(&self.dir.join(a.file))?;
-        }
+        // El legado se borra AUNQUE publicar falle: es lo que impide que un
+        // arranque posterior readopte la sesión que se cierra. Su fallo no
+        // corta el resto del cierre.
+        let viejo = match self.legado(a) {
+            Some(old) => quitar(&old).map(|_| {
+                if let Some(d) = old.parent() {
+                    fsync_dir(d);
+                }
+            }),
+            None => Ok(()),
+        };
+        // Sin jar vacío publicado (configuración de sólo lectura, disco lleno)
+        // se vacía en el sitio y, si tampoco, se retira: mejor ningún jar que
+        // uno con la sesión abierta.
+        let nuevo = cerrado.or_else(|_| {
+            vaciar_en_sitio(&jar).or_else(|_| quitar(&jar).map(|_| fsync_dir(&self.dir)))
+        });
         self.barrer_temporales(a);
-        cerrado
+        viejo.and(nuevo)
     }
 
     /// Temporales huérfanos de un fallo anterior o de una caída: llevan
@@ -387,6 +424,16 @@ fn fsync_dir(p: &Path) {
     }
 }
 
+/// Vacía un fichero existente en el sitio: no crea nada en el directorio, así
+/// que funciona con la configuración en sólo lectura.
+fn vaciar_en_sitio(p: &Path) -> std::io::Result<()> {
+    std::fs::File::options()
+        .write(true)
+        .truncate(true)
+        .open(p)?
+        .sync_all()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -417,6 +464,17 @@ mod tests {
         let d = std::env::temp_dir().join(format!("creds-test-{}", crate::source_rt::unique_tag()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// Fija la fecha de un fichero (para fabricar antigüedades).
+    fn fijar(p: &Path, t: std::time::SystemTime) {
+        let f = std::fs::File::options().write(true).open(p).unwrap();
+        f.set_times(std::fs::FileTimes::new().set_modified(t))
+            .unwrap();
+    }
+
+    fn ahora_menos(segs: u64) -> std::time::SystemTime {
+        std::time::SystemTime::now() - std::time::Duration::from_secs(segs)
     }
 
     #[test]
@@ -603,6 +661,78 @@ mod tests {
     }
 
     #[test]
+    fn la_adopcion_copia_la_fecha_y_no_tapa_un_legado_posterior() {
+        let base = base_tmp();
+        let al = alcance(&base, id());
+        // Jar nuevo viejo (hace 1 h) y legado más nuevo (hace 10 min).
+        al.write(fila(), JAR).unwrap();
+        let nuevo = al.path(fila());
+        fijar(&nuevo, ahora_menos(3600));
+        let legado = base.join("youtube-cookies.txt");
+        std::fs::write(&legado, JAR.replace("abc", "vieja")).unwrap();
+        fijar(&legado, ahora_menos(600));
+        assert!(al.read(fila()).unwrap().contains("vieja"));
+        // La copia NO lleva «ahora» sino la fecha del original: si llevara
+        // ahora, un legado reescrito después quedaría tapado para siempre.
+        assert!(nuevo.metadata().unwrap().modified().unwrap() <= ahora_menos(590));
+        std::fs::write(&legado, JAR.replace("abc", "posterior")).unwrap();
+        fijar(&legado, std::time::SystemTime::now());
+        assert!(al.read(fila()).unwrap().contains("posterior"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn path_sigue_la_regla_del_mas_reciente() {
+        let base = base_tmp();
+        let al = alcance(&base, id());
+        al.write(fila(), JAR).unwrap();
+        let nuevo = al.path(fila());
+        let legado = base.join("youtube-cookies.txt");
+        std::fs::write(&legado, JAR).unwrap();
+        fijar(&nuevo, ahora_menos(600));
+        fijar(&legado, ahora_menos(60));
+        assert_eq!(al.path(fila()), legado, "el legado es el más reciente");
+        std::fs::write(&legado, JAR).unwrap();
+        fijar(&legado, ahora_menos(900)); // más antiguo que el nuevo (600)
+        assert_eq!(al.path(fila()), nuevo, "manda el nuevo");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn la_sesion_sigue_viva_si_la_publicacion_falla() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = base_tmp();
+        std::fs::write(base.join("youtube-cookies.txt"), JAR).unwrap();
+        let dir = dir_of(&base, id());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let leido = alcance(&base, id()).read(fila()).expect("sesión viva");
+        assert!(leido.contains("SID"));
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn el_cierre_vacia_en_el_sitio_si_no_puede_publicar() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = base_tmp();
+        let al = alcance(&base, id());
+        al.write(fila(), JAR).unwrap();
+        std::fs::write(base.join("youtube-cookies.txt"), JAR).unwrap();
+        let dir = dir_of(&base, id());
+        // Directorio sin escritura: no se puede publicar ni borrar nada.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        // El legado seguirá ahí (no se puede borrar), pero el jar queda vacío.
+        let r = al.sign_out(fila());
+        let jar = dir.join(fila().file);
+        let texto = std::fs::read_to_string(&jar).unwrap();
+        assert!(texto.is_empty(), "el jar debía quedar vacío: {texto:?}");
+        assert!(!r.is_ok() || !jar.with_extension("").exists());
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn tabla_y_puerta_coinciden_en_el_dueno_del_legado() {
         let base = base_tmp();
         let mut dirs: Vec<&'static str> = Vec::new();
@@ -620,7 +750,11 @@ mod tests {
             );
             // La puerta REAL (construida desde la fuente), no una inventada.
             let abierta = alcance(&base, s).legado(fila()).is_some();
-            assert_eq!(abierta, s == DUENO_LEGADO, "la puerta no coincide en {s:?}");
+            assert_eq!(
+                abierta,
+                s == SourceId::Primary,
+                "la puerta no coincide en {s:?}"
+            );
         }
         assert!(posee_legado(DUENO_LEGADO));
         let _ = std::fs::remove_dir_all(&base);

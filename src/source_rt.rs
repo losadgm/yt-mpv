@@ -29,6 +29,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, Once, OnceLock, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
+/// Margen que se le da a un sembrado que aún está dentro de una petición: el
+/// cerrojo del hueco ya está suelto, pero el trabajo sigue usando el proceso.
+const GRACE_SEMBRADO: Duration = Duration::from_secs(20);
+
 /// Lo que el hueco necesita saber de un trabajador para poder retirarlo.
 pub(crate) trait Reapable: Send {
     /// Sin peticiones en marcha.
@@ -111,6 +115,9 @@ pub(crate) struct Slot<W> {
     /// Sustituyen a los hilos de descarte: sin hilo por cosecha no hay fallo de
     /// `spawn` que bloquee el barrido ni hilos pendientes al salir.
     dying: Mutex<Vec<W>>,
+    /// Instante del último relevo: con el cerrojo suelto y la petición aún en
+    /// curso, el sembrado no se mata hasta que pasa de `GRACE_SEMBRADO`.
+    retired_at: Mutex<Option<Instant>>,
 }
 
 impl<W: Reapable> Default for Slot<W> {
@@ -122,6 +129,7 @@ impl<W: Reapable> Default for Slot<W> {
                 last_use: Instant::now(),
             }),
             dying: Mutex::new(Vec::new()),
+            retired_at: Mutex::new(None),
         }
     }
 }
@@ -215,6 +223,9 @@ impl<W: Reapable> Slot<W> {
     /// barrido en cuanto suelta (el sello ya no coincide).
     pub(crate) fn retire(&self) -> bool {
         self.epoch.fetch_add(1, Ordering::AcqRel);
+        if let Ok(mut r) = self.retired_at.lock() {
+            *r = Some(Instant::now());
+        }
         let mut st = match self.state.try_lock() {
             Ok(g) => g,
             Err(TryLockError::Poisoned(e)) => e.into_inner(),
@@ -344,10 +355,15 @@ impl<W: Reapable> Runtime<W> {
     {
         for slot in &self.slots {
             let sacado = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let desde = *lock(&slot.retired_at);
                 slot.try_take_if(|w, last, sembrado| {
-                    // Sembrado = relevado sin poder sacarlo: da igual su
-                    // actividad, el sello ya lo invalida.
-                    sembrado || (now.duration_since(last) > idle && w.idle())
+                    // Sembrado = relevado sin poder sacarlo. Si ya está ocioso
+                    // se va de inmediato; si sigue dentro de una petición (el
+                    // cerrojo ya está suelto, el trabajo no) se le da la gracia.
+                    (sembrado
+                        && (w.idle()
+                            || desde.is_some_and(|d| now.duration_since(d) > GRACE_SEMBRADO)))
+                        || (now.duration_since(last) > idle && w.idle())
                 })
             }));
             // Matar y encolar fuera del cerrojo del hueco, que `try_take_if` ya
@@ -470,7 +486,9 @@ impl Reapable for crate::ytdlp::Worker {
     }
     fn begin_kill(&mut self) {
         // Sólo la señal: esperar aquí retendría al que llama.
-        crate::proc::signal(self.grupo(), libc::SIGKILL);
+        if let Some(g) = self.grupo() {
+            crate::proc::signal(g, libc::SIGKILL);
+        }
     }
     fn gone(&mut self) -> bool {
         match self.hijo_mut().try_wait() {
@@ -478,10 +496,20 @@ impl Reapable for crate::ytdlp::Worker {
             // Cosechado: se olvida el grupo para que el `kill` del `Drop` no
             // dispare a un pgid que ya puede estar reutilizado.
             Ok(Some(_)) => {
-                crate::proc::forget(self.grupo());
+                // Se olvida ANTES de cosechar: en cuanto el hijo desaparece su
+                // pgid puede reutilizarse, y nadie debe volver a señalizarlo.
+                if let Some(g) = self.olvidar_grupo() {
+                    crate::proc::forget(g);
+                }
                 true
             }
-            Err(_) => true, // ECHILD y similares: no hay a quién esperar
+            Err(_) => {
+                // ECHILD y similares: no hay a quién esperar ni a quién señalar.
+                if let Some(g) = self.olvidar_grupo() {
+                    crate::proc::forget(g);
+                }
+                true
+            }
         }
     }
 }
@@ -688,6 +716,34 @@ mod tests {
             rt.slots[0].dying.lock().unwrap().is_empty(),
             "no se recogió el muerto"
         );
+    }
+
+    #[test]
+    fn al_sembrado_ocupado_se_le_da_gracia() {
+        let rt = rt();
+        let slot = rt.slot(SourceId::Primary);
+        slot.with(
+            &rt.closing,
+            Instant::now(),
+            None,
+            |_| Ok::<_, RtError>(fake(false)), // dentro de una petición
+            |_| Cycle::Clean(()),
+        )
+        .unwrap();
+        {
+            let g = slot.state.try_lock().unwrap();
+            assert!(slot.retire());
+            drop(g);
+        }
+        // Justo después del relevo, el proceso sigue trabajando: no se mata.
+        rt.reap_once(Instant::now(), Duration::from_secs(1));
+        assert!(slot.is_some(), "se mató a media petición");
+        // Pasada la gracia sí se cosecha.
+        rt.reap_once(
+            Instant::now() + Duration::from_secs(30),
+            Duration::from_secs(1),
+        );
+        assert!(!slot.is_some(), "debía caer pasada la gracia");
     }
 
     #[test]

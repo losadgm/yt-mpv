@@ -1989,7 +1989,8 @@ pub(crate) struct Worker {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
     waiting: Waiting,
-    group: crate::proc::GroupId,
+    /// Grupo del proceso; `None` cuando ya se cosechó (no se debe señalizar).
+    group: Option<crate::proc::GroupId>,
     bin: PathBuf,
     /// Fecha del ejecutable: tras actualizar yt-dlp hay que cargarlo de nuevo.
     mtime: u64,
@@ -2005,8 +2006,13 @@ impl Worker {
     }
 
     /// Grupo de proceso, para señalizarlo desde fuera (cosecha sin bloquear).
-    pub(crate) fn grupo(&self) -> crate::proc::GroupId {
+    pub(crate) fn grupo(&self) -> Option<crate::proc::GroupId> {
         self.group
+    }
+
+    /// El grupo ya no existe: que nadie vuelva a señalizarlo.
+    pub(crate) fn olvidar_grupo(&mut self) -> Option<crate::proc::GroupId> {
+        self.group.take()
     }
 
     /// Hijo, para sondear su salida (`try_wait`) sin esperar.
@@ -2051,7 +2057,10 @@ impl Drop for Worker {
         // Mata el grupo ANTES de esperar (un ayudante inactivo no moriría
         // solo). Al cerrar los descriptores del grupo, los lectores de stdout
         // reciben EOF y sus hilos terminan solos.
-        let _ = crate::proc::kill_and_reap(self.group, &mut self.child);
+        if let Some(g) = self.group {
+            let _ = crate::proc::kill_and_reap(g, &mut self.child);
+        }
+        let _ = self.child.try_wait();
     }
 }
 
@@ -2119,7 +2128,7 @@ fn spawn_worker(bin: &Path, jar: Option<&Path>) -> Option<Worker> {
         child,
         stdin,
         waiting,
-        group,
+        group: Some(group),
         bin: bin.to_path_buf(),
         mtime: mtime_of(bin),
         served: 0,
@@ -2134,11 +2143,18 @@ fn spawn_worker(bin: &Path, jar: Option<&Path>) -> Option<Worker> {
 pub fn close_worker() {
     // Exit: cierre de un solo sentido; ocupado = en uso, lo cubre el registro
     // de procesos del barrido de salida (aquí nunca se bloquea).
-    let _ = crate::source_rt::primary().close_all();
-    // Ahora sí se espera a que los matados terminen. Sin esto el proceso puede
-    // salir antes de cosecharlos y quedan sin padre (los adopta el PID 1). El
-    // tope acota la salida: un terco no puede retener al usuario.
-    let terco = crate::source_rt::primary().drain_dying(std::time::Duration::from_secs(3));
+    let rt = crate::source_rt::primary();
+    // Huecos que el barrido pudo llevarse sin llegar a matarlos: cuentan como
+    // pendientes aunque `drain_dying` los vea a cero.
+    let pendientes = rt.close_all();
+    let mut terco = rt.drain_dying(std::time::Duration::from_secs(3));
+    if terco > 0 || pendientes > 0 {
+        // Red de seguridad: mata todo grupo aún inscrito y vuelve a esperar.
+        if crate::proc::kill_registered() > 0 {
+            terco = rt.drain_dying(std::time::Duration::from_secs(2));
+        }
+    }
+    // Tope de salida: un terco no puede retener al usuario.
     if terco > 0 {
         eprintln!("yt-mpv: {terco} ayudante(s) no terminaron; los cosecha el sistema");
     }
@@ -2574,7 +2590,8 @@ pub enum DlEvent {
 }
 
 pub struct DownloadProcess {
-    group: crate::proc::GroupId,
+    /// Grupo del proceso; `None` cuando ya se cosechó (no se debe señalizar).
+    group: Option<crate::proc::GroupId>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -2587,8 +2604,8 @@ impl DownloadProcess {
         }
         // TERM al grupo; si algo lo ignora (ffmpeg aferrado), KILL al cabo de
         // unos segundos. `signal` no hace nada si el grupo ya se cosechó.
-        if crate::proc::signal(self.group, libc::SIGTERM) {
-            let group = self.group;
+        let Some(group) = self.group else { return };
+        if crate::proc::signal(group, libc::SIGTERM) {
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(3));
                 crate::proc::signal(group, libc::SIGKILL);
@@ -2732,7 +2749,10 @@ pub fn spawn_download(
         }
     });
 
-    Ok(DownloadProcess { group, cancelled })
+    Ok(DownloadProcess {
+        group: Some(group),
+        cancelled,
+    })
 }
 
 // ---------------------------------------------------------------------------
