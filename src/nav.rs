@@ -1785,8 +1785,12 @@ impl State {
     }
 
     fn prefetch_item(&self, item: Option<&Item>) {
-        if let Some(item) = item.filter(|i| matches!(i.kind, Kind::Video | Kind::Short) && !i.live)
-        {
+        // Sólo se adelanta lo que se puede resolver (no un id de otra build).
+        if let Some(item) = item.filter(|i| {
+            matches!(i.kind, Kind::Video | Kind::Short)
+                && !i.live
+                && crate::source::fuente_de(&crate::ids::ContentId::from(i.id.clone())).is_some()
+        }) {
             crate::ytdlp::prefetch(&self.tools.borrow(), &watch_url(&item.id));
         }
     }

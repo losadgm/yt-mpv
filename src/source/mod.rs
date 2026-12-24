@@ -14,3 +14,9 @@ pub mod fixture;
 pub mod reg;
 #[allow(dead_code)]
 pub mod v1;
+
+/// Adaptador para resolver un id guardado: el suyo, o `None` si es de una
+/// fuente que esta compilación no tiene (un dato escrito por otra build).
+pub fn fuente_de(id: &crate::ids::ContentId) -> Option<&'static dyn adapter::Source> {
+    (!id.inerte()).then(|| reg::get(id.source))
+}
