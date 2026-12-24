@@ -194,6 +194,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(debug_assertions)]
     fn la_fuente_de_prueba_no_es_candidata_si_no_es_la_actual() {
         let con_v1 = orden(Cap::Search, SourceId::V1);
         assert!(con_v1.iter().all(|s| !es_prueba(s.id())));
@@ -203,6 +204,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(debug_assertions)]
     fn devuelve_el_primer_fallo_no_el_ultimo() {
         // Dos candidatos: la prueba (falla con TimedOut) y la real (Challenge).
         let dos = [reg::get(SourceId::Fixture), reg::get(SourceId::V1)];
@@ -223,6 +225,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(debug_assertions)]
     fn el_plazo_gastado_sin_fallos_da_tiempo_agotado() {
         // Un candidato que falta sesión (se salta) y otro al que no se llega
         // porque el plazo ya pasó.

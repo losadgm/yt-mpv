@@ -489,6 +489,9 @@ fn por_texto(f: crate::fail::Fail) -> String {
     crate::fail::texto(&f)
 }
 
+#[cfg(debug_assertions)]
+static CONTRATO_HECHO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl State {
     // --- Historial de páginas -------------------------------------------------
 
@@ -1045,6 +1048,26 @@ impl State {
                 Ok(page) => {
                     // Si respondió otra fuente (intento entre fuentes), la
                     // página pasa a ser suya: al volver aquí se sigue en ella.
+                    // Prueba manual del contrato con la fuente real, con el
+                    // cliente ya caliente (ver YTMPV_CONTRATO).
+                    #[cfg(debug_assertions)]
+                    if std::env::var_os("YTMPV_CONTRATO").is_some()
+                        && !CONTRATO_HECHO.swap(true, Ordering::SeqCst)
+                    {
+                        background(
+                            || {
+                                crate::source::fixture::contrato(
+                                    &crate::source::v1::V1,
+                                    "FEwhat_to_watch",
+                                    "jNQXAC9IVRw",
+                                )
+                            },
+                            |_st, r| match r {
+                                Ok(()) => crate::dbg_log("contrato fuente real: OK"),
+                                Err(e) => crate::dbg_log(&format!("contrato fuente real: {e}")),
+                            },
+                        );
+                    }
                     // La fuente vencedora se queda en la ENTRADA; la preferida
                     // no se mueve por un fallo pasajero.
                     if page.source != e.source {
@@ -1310,6 +1333,14 @@ impl State {
     // --- Abrir elementos ------------------------------------------------------
 
     pub fn open_item(self: &Rc<Self>, item: Item) {
+        // Un elemento de una fuente que esta compilación no tiene no se puede
+        // resolver: mejor decirlo que pedirlo a la fuente equivocada.
+        if crate::ids::ContentId::from(item.id.clone()).inerte() {
+            self.toast(t!(
+                "Este elemento es de una fuente que esta versión no tiene"
+            ));
+            return;
+        }
         // El elemento manda: las acciones siguientes van a SU fuente. La
         // página que se abra ya se lleva la fuente consigo (ver `open_page`).
         self.source.set(item.source);

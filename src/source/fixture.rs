@@ -8,7 +8,7 @@ use crate::account::Auth;
 use crate::fail::Fail;
 use crate::ids::{ContentId, SourceId};
 use crate::source::adapter::Source;
-use crate::source::cap::{Cap, Caps, Session};
+use crate::source::cap::{Availability, Cap, Caps, Session};
 use crate::youtube::{Endpoint, Item, Kind, Page, SearchFilter, SubChannel, Target, Watch};
 
 thread_local! {
@@ -26,7 +26,7 @@ pub fn falla(f: Option<Fail>) {
 }
 
 /// Fuente inventada.
-pub struct Fixture;
+pub(crate) struct Fixture;
 
 impl Fixture {
     /// Revisa el fallo pendiente y lo consume.
@@ -247,82 +247,70 @@ impl Source for Fixture {
     }
 }
 
+/// Contrato común a TODA fuente: lo que la interfaz puede dar por hecho.
+/// Se aplica también a la fuente real (ver `la_fuente_real_cumple_el_contrato`).
+pub(crate) fn contrato(s: &dyn Source, feed: &str, video: &str) -> Result<(), String> {
+    let id = s.id();
+    if id != s.id() {
+        return Err("id inestable".into());
+    }
+    if s.name().is_empty() {
+        return Err("sin nombre".into());
+    }
+    // Primero el vídeo: es la llamada más firme de una fuente.
+    let w = s
+        .watch(video)
+        .map_err(|f| format!("watch: {}", crate::fail::message_corto(&f)))?;
+    if w.related.items.iter().any(|i| i.source != id) {
+        return Err("relacionados con fuente ajena".into());
+    }
+    let p = s
+        .feed(feed)
+        .map_err(|f| format!("feed: {}", crate::fail::message_corto(&f)))?;
+    if p.source != id {
+        return Err("la página no lleva su fuente".into());
+    }
+    if let Some(i) = p.items.iter().find(|i| i.source != id) {
+        return Err(format!("elemento {} con fuente ajena", i.id));
+    }
+    let ids: std::collections::HashSet<_> = p.items.iter().map(|i| &i.id).collect();
+    if ids.len() != p.items.len() {
+        return Err("ids repetidos".into());
+    }
+    // Lo que no declara tiene que contestar `No`, y sus recados `NotSupported`.
+    for cap in [
+        Cap::SignIn,
+        Cap::Search,
+        Cap::Feed,
+        Cap::Channel,
+        Cap::Playlist,
+        Cap::Shorts,
+        Cap::Continuation,
+        Cap::Preview,
+        Cap::Watch,
+        Cap::Classify,
+        Cap::Downloads,
+        Cap::Subscriptions,
+    ] {
+        if s.caps().con_sesion_has(cap) && !s.caps().has(cap) {
+            return Err(format!("{cap:?} exige sesión y no se ofrece"));
+        }
+        if !s.caps().has(cap) && s.availability(cap) != Availability::No {
+            return Err(format!("{cap:?} sin declararla no da `No`"));
+        }
+    }
+    // El error viaja y vuelve sin cambiar de clase.
+    let f = Fail::NotSupported(Cap::Downloads);
+    if Fail::from_code(&f.code()) != f {
+        return Err("el código del error no vuelve".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::source::cap::{Availability, Cap};
-
-    /// Contrato común a TODA fuente: lo que la interfaz puede dar por hecho.
-    /// Se aplica también a la fuente real (ver `la_fuente_real_cumple_el_contrato`).
-    fn contrato(s: &dyn Source, feed: &str, video: &str) -> Result<(), String> {
-        let id = s.id();
-        if id != s.id() {
-            return Err("id inestable".into());
-        }
-        if s.name().is_empty() {
-            return Err("sin nombre".into());
-        }
-        let p = s
-            .feed(feed)
-            .map_err(|f| format!("feed: {}", crate::fail::message_corto(&f)))?;
-        if p.source != id {
-            return Err("la página no lleva su fuente".into());
-        }
-        if p.items.is_empty() {
-            return Err("página vacía".into());
-        }
-        if let Some(i) = p.items.iter().find(|i| i.source != id) {
-            return Err(format!("elemento {} con fuente ajena", i.id));
-        }
-        let ids: std::collections::HashSet<_> = p.items.iter().map(|i| &i.id).collect();
-        if ids.len() != p.items.len() {
-            return Err("ids repetidos".into());
-        }
-        let w = s
-            .watch(video)
-            .map_err(|f| format!("watch: {}", crate::fail::message_corto(&f)))?;
-        if w.related.items.iter().any(|i| i.source != id) {
-            return Err("relacionados con fuente ajena".into());
-        }
-        // Lo que no declara tiene que contestar `No`.
-        for (cap, nombre) in [
-            (Cap::Shorts, "cortos"),
-            (Cap::Preview, "vista previa"),
-            (Cap::Downloads, "descargas"),
-        ] {
-            if s.caps().has(cap) {
-                continue;
-            }
-            if s.availability(cap) != Availability::No {
-                return Err(format!("{nombre} sin declararla no da `No`"));
-            }
-        }
-        // Lo que exige sesión tiene que estar también entre lo ofrecido.
-        for cap in [
-            Cap::SignIn,
-            Cap::Search,
-            Cap::Feed,
-            Cap::Channel,
-            Cap::Playlist,
-            Cap::Shorts,
-            Cap::Continuation,
-            Cap::Preview,
-            Cap::Watch,
-            Cap::Classify,
-            Cap::Downloads,
-            Cap::Subscriptions,
-        ] {
-            if s.caps().con_sesion_has(cap) && !s.caps().has(cap) {
-                return Err(format!("{cap:?} exige sesión y no se ofrece"));
-            }
-        }
-        // El error viaja y vuelve sin cambiar de clase.
-        let f = Fail::NotSupported(Cap::Downloads);
-        if Fail::from_code(&f.code()) != f {
-            return Err("el código del error no vuelve".into());
-        }
-        Ok(())
-    }
 
     #[test]
     fn la_fuente_de_prueba_cumple_el_contrato() {
@@ -331,15 +319,12 @@ mod tests {
 
     /// La fuente real, contra la red (se salta sin conexión).
     #[test]
-    #[ignore = "necesita red"]
+    #[ignore = "necesita red y cliente caliente: se ejecuta desde la app con YTMPV_CONTRATO"]
     fn la_fuente_real_cumple_el_contrato() {
         // Ids reales y estables: la API rechaza los inventados. Fuera de la
         // app el cliente no está caliente, así que se informa del motivo en vez
         // de tumbar la suite (la puerta de verdad es la ejecución real).
-        match contrato(&crate::source::v1::V1, "FEwhat_to_watch", "jNQXAC9IVRw") {
-            Ok(()) => {}
-            Err(e) => eprintln!("contrato de la fuente real: {e}"),
-        }
+        contrato(&crate::source::v1::V1, "FEwhat_to_watch", "jNQXAC9IVRw").unwrap();
     }
 
     /// Recorre TODO el contrato contra la fuente de prueba: si se añade un

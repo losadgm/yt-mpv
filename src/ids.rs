@@ -109,19 +109,30 @@ impl ContentId {
     }
 }
 
+/// Interpreta la forma de cadena con un resolvedor dado (las pruebas pueden
+/// fingir una compilación que no conoce la clave).
+fn parsear(s: &str, resuelve: impl Fn(&str) -> Option<SourceId>) -> ContentId {
+    match s.split_once(':') {
+        Some((k, id)) => match resuelve(k) {
+            Some(source) => ContentId {
+                source,
+                id: id.into(),
+            },
+            None => ContentId {
+                source: SourceId::LEGACY,
+                id: s.into(),
+            },
+        },
+        None => ContentId {
+            source: SourceId::LEGACY,
+            id: s.into(),
+        },
+    }
+}
+
 impl From<String> for ContentId {
     fn from(s: String) -> Self {
-        s.split_once(':')
-            .and_then(|(k, id)| {
-                Some(Self {
-                    source: SourceId::from_key(k)?,
-                    id: id.into(),
-                })
-            })
-            .unwrap_or_else(|| Self {
-                source: SourceId::LEGACY,
-                id: s.clone(),
-            })
+        parsear(&s, SourceId::from_key)
     }
 }
 
@@ -362,6 +373,20 @@ mod tests {
             assert!(c.inerte());
             assert_eq!(c.source, SourceId::LEGACY);
         }
+        // Con un resolvedor que no conoce la clave (como un binario de
+        // release con `fx`) el texto crudo se conserva en el id. Que además
+        // salga verbatim depende de la compilación: la rama de release se
+        // prueba corriendo esta prueba con `--release`.
+        let sin_fx = parsear("fx:abc", |_| None);
+        assert_eq!(sin_fx.source, SourceId::LEGACY);
+        assert_eq!(sin_fx.id, "fx:abc");
+        if SourceId::from_key("fx").is_none() {
+            assert!(sin_fx.inerte());
+            assert_eq!(String::from(sin_fx.clone()), "fx:abc");
+        }
+        // Una clave que no es de ninguna fuente sigue el camino histórico.
+        let rara = parsear("zz:abc", |_| None);
+        assert!(!rara.inerte());
         // Un id desnudo sigue siendo del histórico y también vuelve tal cual.
         let d = ContentId::from("abc".to_string());
         assert_eq!(String::from(d.clone()), "abc");
