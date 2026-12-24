@@ -291,10 +291,20 @@ impl<W: Reapable> Runtime<W> {
         for slot in &self.slots {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let hit = slot.try_take_if(|w, last| now.duration_since(last) > idle && w.idle());
+                // `try_take_if` devuelve el trabajador por valor, así que el
+                // cerrojo del hueco ya está suelto aquí: el hilo de descarte no
+                // lo retiene y el barrido sigue con los demás huecos.
                 // Fuera del hilo del barrido: un Drop atascado de una fuente no
-                // puede impedir que se cosechen las demás.
+                // puede impedir que se cosechen las demás. Con nombre y aviso:
+                // si el SO no puede crear el hilo, el trabajador se pierde y
+                // queremos verlo en el registro.
                 if let Some(w) = hit {
-                    std::thread::spawn(move || drop(w));
+                    if let Err(e) = std::thread::Builder::new()
+                        .name("reap-drop".to_owned())
+                        .spawn(move || drop(w))
+                    {
+                        eprintln!("yt-mpv: no se pudo lanzar el hilo de descarte: {e}");
+                    }
                 }
             }));
         }
