@@ -714,8 +714,14 @@ mod tests {
         let dir = dir_of(&base, id());
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let leido = alcance(&base, id()).read(fila()).expect("sesión viva");
+        let al = alcance(&base, id());
+        let leido = al.read(fila()).expect("sesión viva");
         assert!(leido.contains("SID"));
+        // La ruta entregada lleva a la sesión viva (con el directorio sin
+        // escritura publicar falla y es el legado; como root 0500 no estorba).
+        let ruta = al.path(fila());
+        let texto = std::fs::read_to_string(&ruta).unwrap();
+        assert!(texto.contains("SID"), "ruta sin sesión: {ruta:?}");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         let _ = std::fs::remove_dir_all(&base);
     }

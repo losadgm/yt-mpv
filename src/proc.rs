@@ -69,6 +69,21 @@ pub fn signal(id: GroupId, sig: i32) -> bool {
     }
 }
 
+/// ¿Terminó? Si sí, se cosecha y se da de baja el grupo BAJO EL MISMO cerrojo:
+/// el pid se libera al cosechar, así que entre cosechar y olvidar nadie debe
+/// poder señalizar el pgid. No bloquea.
+pub fn cosechar_si_termino(id: GroupId, child: &mut std::process::Child) -> bool {
+    let mut r = reg();
+    match child.try_wait() {
+        Ok(None) => false,
+        // ECHILD incluido: no hay a quién esperar.
+        _ => {
+            r.live.remove(&id.0);
+            true
+        }
+    }
+}
+
 /// `SIGKILL` a TODOS los grupos inscritos. Red de seguridad de la salida: cubre
 /// al que un barrido dejó tomado sin llegar a matarlo. Devuelve cuántos grupos
 /// había.

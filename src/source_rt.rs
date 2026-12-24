@@ -491,25 +491,14 @@ impl Reapable for crate::ytdlp::Worker {
         }
     }
     fn gone(&mut self) -> bool {
-        match self.hijo_mut().try_wait() {
-            Ok(None) => false,
-            // Cosechado: se olvida el grupo para que el `kill` del `Drop` no
-            // dispare a un pgid que ya puede estar reutilizado.
-            Ok(Some(_)) => {
-                // Se olvida ANTES de cosechar: en cuanto el hijo desaparece su
-                // pgid puede reutilizarse, y nadie debe volver a señalizarlo.
-                if let Some(g) = self.olvidar_grupo() {
-                    crate::proc::forget(g);
-                }
-                true
-            }
-            Err(_) => {
-                // ECHILD y similares: no hay a quién esperar ni a quién señalar.
-                if let Some(g) = self.olvidar_grupo() {
-                    crate::proc::forget(g);
-                }
-                true
-            }
+        let Some(g) = self.grupo() else { return true };
+        if crate::proc::cosechar_si_termino(g, self.hijo_mut()) {
+            // Cosechado y dado de baja: que el `kill` del `Drop` no dispare a
+            // un pgid que ya puede estar reutilizado.
+            self.olvidar_grupo();
+            true
+        } else {
+            false
         }
     }
 }

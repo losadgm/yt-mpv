@@ -2010,9 +2010,9 @@ impl Worker {
         self.group
     }
 
-    /// El grupo ya no existe: que nadie vuelva a señalizarlo.
-    pub(crate) fn olvidar_grupo(&mut self) -> Option<crate::proc::GroupId> {
-        self.group.take()
+    /// El grupo ya se cosechó y se dio de baja: nadie debe volver a señalizarlo.
+    pub(crate) fn olvidar_grupo(&mut self) {
+        self.group = None;
     }
 
     /// Hijo, para sondear su salida (`try_wait`) sin esperar.
