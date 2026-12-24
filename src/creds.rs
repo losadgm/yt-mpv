@@ -74,17 +74,21 @@ fn fuente(id: SourceId) -> &'static str {
     }
 }
 
-/// ¿Esta fuente posee el fichero histórico? Sin brazo comodín: una fuente
-/// nueva debe decidirlo, o no compila.
+/// Fuente dueña del fichero histórico. Por identidad, no por recuento: el
+/// aserto de abajo comprobaría igual un `Secundaria => true`.
+const DUENO_LEGADO: SourceId = SourceId::Primary;
+
+/// ¿Esta fuente posee el fichero histórico?
 const fn posee_legado(id: SourceId) -> bool {
-    match id {
-        SourceId::Primary => true,
-    }
+    id as usize == DUENO_LEGADO as usize
 }
 
 // Exactamente un dueño del legado: dos filas con `legacy` se pisarían el
-// fichero y el cierre de una borraría las cookies de la otra.
+// fichero y el cierre de una borraría las cookies de la otra. Se comprueba el
+// recuento sobre `ALL` (que ninguna fuente quede fuera del reparto) y que la
+// dueña declarada sea única.
 const _: () = {
+    assert!(posee_legado(DUENO_LEGADO), "la dueña declarada no lo es");
     let mut i = 0;
     let mut duenos = 0;
     while i < crate::source_rt::N {
@@ -181,6 +185,9 @@ fn quitar(p: &Path) -> std::io::Result<()> {
 
 impl Alcance {
     /// Ruta existente que hay que usar, o el destino de la primera escritura.
+    /// OJO: puede devolver el legado sin pasar por `read`, es decir sin
+    /// validar y sin aplicar «gana el más reciente». Los llamadores la usan
+    /// para ABRIR (ruta del ayudante), no para leer contenido.
     fn path(&self, a: &Artifact) -> PathBuf {
         let new = self.dir.join(a.file);
         if new.exists() {
@@ -194,31 +201,52 @@ impl Alcance {
 
     fn read(&self, a: &Artifact) -> Option<String> {
         let new = self.dir.join(a.file);
-        if let Some(old) = self.legado(a).filter(|p| p.exists()) {
-            let adoptar = match (new.metadata(), old.metadata()) {
-                (Ok(n), Ok(o)) => match (o.modified(), n.modified()) {
-                    (Ok(o), Ok(n)) => o > n,
-                    _ => false,
-                },
-                (Err(_), _) => true, // no hay nuevo: se adopta
-                _ => false,
-            };
-            if adoptar {
-                let text = std::fs::read_to_string(&old).ok()?;
-                if self.write(a, &text).is_ok() {
-                    // Sin esto, un legado con fecha futura se readoptaría siempre.
-                    if let Ok(t) = old.metadata().and_then(|m| m.modified()) {
-                        if let Ok(f) = std::fs::File::options().write(true).open(&new) {
-                            let _ = f.set_times(std::fs::FileTimes::new().set_modified(t));
-                        }
-                    }
-                }
-            }
+        match self.adoptar(a, &new) {
+            Some(texto) => Some(texto),
+            None => std::fs::read_to_string(&new).ok(),
         }
-        std::fs::read_to_string(&new).ok()
+    }
+
+    /// Texto del legado, ya validado, si toca adoptarlo. `None` = no hay nada
+    /// que adoptar y decide el fichero nuevo.
+    fn adoptar(&self, a: &Artifact, new: &Path) -> Option<String> {
+        let old = self.legado(a).filter(|p| p.exists())?;
+        // La fecha ANTES del contenido: si el legado se reescribe entre medias,
+        // el texto que copiamos es el de antes y no debe llevar la fecha nueva.
+        let t = old.metadata().and_then(|m| m.modified()).ok()?;
+        let mas_nuevo = match new.metadata().and_then(|m| m.modified()) {
+            Ok(n) => t > n,
+            // Cualquier duda sobre el nuevo se resuelve adoptando, salvo que
+            // exista y sí tenga fecha: entonces manda el nuevo.
+            Err(_) => true,
+        };
+        if !mas_nuevo && new.exists() {
+            return None;
+        }
+        let bruto = std::fs::read_to_string(&old).ok()?; // ilegible: cae al nuevo
+        let limpio = validar(a.kind, &bruto).ok()?;
+        match self.publicar(a, &limpio, Some(t)) {
+            Ok(()) => Some(limpio),
+            // El legado desapareció mientras copiábamos: que decida el nuevo.
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            // Publicar falló, pero el texto es bueno: la sesión sigue viva
+            // aunque no persista (disco lleno, configuración de sólo lectura).
+            Err(_) => Some(limpio),
+        }
     }
 
     fn write(&self, a: &Artifact, text: &str) -> std::io::Result<()> {
+        self.publicar(a, text, None)
+    }
+
+    /// Publica el artefacto de forma atómica. `exacto = Some(t)` es el camino de
+    /// adopción: fija esa fecha (la del legado) en vez de «ahora».
+    fn publicar(
+        &self,
+        a: &Artifact,
+        text: &str,
+        exacto: Option<std::time::SystemTime>,
+    ) -> std::io::Result<()> {
         let limpio = validar(a.kind, text)?;
         std::fs::create_dir_all(&self.dir)?;
         permisos_dir(&self.dir);
@@ -228,37 +256,42 @@ impl Alcance {
             a.file,
             crate::source_rt::unique_tag()
         ));
-        {
+        // Camino único de limpieza: cualquier fallo deja el temporal borrado.
+        let trabajo = (|| -> std::io::Result<()> {
             let mut f = crear_0600(&tmp)?;
             f.write_all(limpio.as_bytes())?;
-            f.sync_all()?;
-        }
-        // La fecha del nuevo nunca debe quedar por detrás del legado: si no, la
-        // próxima lectura lo readoptaría y desharía la escritura (o el cierre).
-        // Un fallo al fijarla aborta ANTES del `rename`: mejor no publicar nada
-        // que publicar un jar que se va a deshacer solo en el siguiente arranque.
-        if let Some(old) = self.legado(a) {
-            match old.metadata().and_then(|m| m.modified()) {
-                Ok(t) => {
-                    let t = t.max(std::time::SystemTime::now());
-                    let puesta = std::fs::File::options()
-                        .write(true)
-                        .open(&tmp)
-                        .and_then(|f| f.set_times(std::fs::FileTimes::new().set_modified(t)));
-                    if let Err(e) = puesta {
-                        let _ = std::fs::remove_file(&tmp);
-                        return Err(e);
+            // Suelo: la fecha publicada nunca por debajo del legado, o la
+            // próxima lectura lo readoptaría y desharía esto (o el cierre).
+            let suelo = match self.legado(a) {
+                Some(old) => match old.metadata().and_then(|m| m.modified()) {
+                    Ok(t) => Some(t),
+                    Err(e) if e.kind() == ErrorKind::NotFound => None,
+                    Err(e) => return Err(e),
+                },
+                None => None,
+            };
+            if exacto.is_some() && self.legado(a).is_some() && suelo.is_none() {
+                return Err(std::io::Error::new(
+                    ErrorKind::NotFound,
+                    "el legado desapareció",
+                ));
+            }
+            if let Some(t) = exacto.or(suelo) {
+                let t = t.max(std::time::SystemTime::now());
+                // Sólo se toca la fecha si hace falta: hay sistemas de ficheros
+                // que la rechazan y no queremos tumbar la escritura por gusto.
+                if f.metadata()?.modified()? < t {
+                    f.set_times(std::fs::FileTimes::new().set_modified(t))?;
+                    if f.metadata()?.modified()? < t {
+                        return Err(std::io::Error::other("la fecha no subió"));
                     }
                 }
-                // Sin legado (o ya ilegible como fichero): no hay suelo que poner.
-                Err(e) if e.kind() == ErrorKind::NotFound => {}
-                Err(e) => {
-                    let _ = std::fs::remove_file(&tmp);
-                    return Err(e);
-                }
             }
-        }
-        if let Err(e) = std::fs::rename(&tmp, &destino) {
+            f.sync_all()?;
+            drop(f);
+            std::fs::rename(&tmp, &destino)
+        })();
+        if let Err(e) = trabajo {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
         }
@@ -267,14 +300,38 @@ impl Alcance {
     }
 
     fn sign_out(&self, a: &Artifact) -> std::io::Result<()> {
-        self.write(a, "")?;
-        // Después de cerrar: si el borrado falla se propaga, porque un legado
-        // que sobrevive se readoptaría en el siguiente arranque y reabriría la
-        // sesión que se acaba de cerrar.
+        let cerrado = self.publicar(a, "", None);
+        // Aunque publicar el vacío falle, el legado se borra: es lo que impide
+        // que un arranque posterior readopte la sesión que se cierra.
         if let Some(old) = self.legado(a) {
             quitar(&old)?;
+            if let Some(d) = old.parent() {
+                fsync_dir(d);
+            }
         }
-        Ok(())
+        if cerrado.is_err() {
+            // Sin legado ya no hay duda de a quién pertenece nada: mejor ningún
+            // jar que uno con la sesión abierta.
+            quitar(&self.dir.join(a.file))?;
+        }
+        self.barrer_temporales(a);
+        cerrado
+    }
+
+    /// Temporales huérfanos de un fallo anterior o de una caída: llevan
+    /// credenciales dentro y nadie los recoge jamás.
+    fn barrer_temporales(&self, a: &Artifact) {
+        let prefijo = format!(".{}.", a.file);
+        let Ok(entradas) = std::fs::read_dir(&self.dir) else {
+            return;
+        };
+        for e in entradas.flatten() {
+            let n = e.file_name();
+            let n = n.to_string_lossy();
+            if n.starts_with(&prefijo) && n.ends_with(".tmp") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
     }
 }
 
@@ -547,6 +604,7 @@ mod tests {
 
     #[test]
     fn tabla_y_puerta_coinciden_en_el_dueno_del_legado() {
+        let base = base_tmp();
         let mut dirs: Vec<&'static str> = Vec::new();
         for s in crate::source_rt::ALL {
             assert!(row(s, Kind::CookieJar).is_some(), "fuente sin fila");
@@ -560,7 +618,59 @@ mod tests {
                 declara,
                 "fila y dueño del legado discrepan"
             );
+            // La puerta REAL (construida desde la fuente), no una inventada.
+            let abierta = alcance(&base, s).legado(fila()).is_some();
+            assert_eq!(abierta, s == DUENO_LEGADO, "la puerta no coincide en {s:?}");
         }
-        assert!(posee_legado(SourceId::Primary));
+        assert!(posee_legado(DUENO_LEGADO));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn legado_ilegible_no_esconde_el_jar_bueno() {
+        let base = base_tmp();
+        // Legado binario (no UTF-8) y MÁS NUEVO que un jar nuevo válido.
+        std::fs::write(base.join("youtube-cookies.txt"), [0xff, 0xfe, 0x00]).unwrap();
+        let al = alcance(&base, id());
+        al.write(fila(), JAR).unwrap();
+        let futuro = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+        let f = std::fs::File::options()
+            .write(true)
+            .open(base.join("youtube-cookies.txt"))
+            .unwrap();
+        f.set_times(std::fs::FileTimes::new().set_modified(futuro))
+            .unwrap();
+        let leido = al.read(fila()).unwrap();
+        assert!(leido.contains("SID"), "se perdió el jar bueno: {leido:?}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn adopcion_devuelve_el_texto_aunque_no_persista() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = base_tmp();
+        std::fs::write(base.join("youtube-cookies.txt"), JAR).unwrap();
+        let dir = dir_of(&base, id());
+        std::fs::create_dir_all(&dir).unwrap();
+        // Configuración de sólo lectura: el temporal no se puede crear.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let leido = alcance(&base, id())
+            .read(fila())
+            .expect("la sesión debe seguir viva");
+        assert!(leido.contains("SID"));
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn el_cierre_barre_temporales_huerfanos() {
+        let base = base_tmp();
+        let al = alcance(&base, id());
+        al.write(fila(), JAR).unwrap();
+        let dir = dir_of(&base, id());
+        std::fs::write(dir.join(".cookies.txt.huerfano.tmp"), JAR).unwrap();
+        al.sign_out(fila()).unwrap();
+        assert!(!dir.join(".cookies.txt.huerfano.tmp").exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
