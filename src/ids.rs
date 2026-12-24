@@ -8,20 +8,58 @@
 //! - [`ContentId`]: fuente + identificador crudo, serializable. Los datos
 //!   antiguos (IDs desnudos de YouTube) siguen siendo válidos tal cual.
 
+// Los atributos de cada fuente (sus documentos incluidos) se expanden también
+// en posiciones de expresión, donde rustdoc no los usa: de ahí el permiso.
+#![allow(unused_doc_comments)]
+
 use serde::{Deserialize, Serialize};
 
 /// Fuentes de contenido reconocidas.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
-pub enum SourceId {
-    /// La fuente original de la app (YouTube vía yt-dlp).
-    V1,
-    /// Fuente de prueba, sólo en compilaciones de depuración (ver `source::fixture`).
-    #[cfg(debug_assertions)]
-    Fixture,
+///
+/// Una lista y una sola manda: enum, `ALL`, clave y vuelta salen de aquí, así
+/// que añadir una fuente sin darla de alta (o al revés) no compila. Las
+/// variantes pueden llevar atributos (`#[cfg(...)]`: la de prueba no existe en
+/// release y con ella desaparece de `ALL`).
+macro_rules! fuentes {
+    ($( $(#[$m:meta])* $v:ident => $k:literal $(,)? )+) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+        pub enum SourceId {
+            $( $(#[$m])* $v, )+
+        }
+
+        impl SourceId {
+            /// Todas las fuentes compiladas, en orden.
+            pub const ALL: &'static [SourceId] = &[ $( $(#[$m])* SourceId::$v, )+ ];
+
+            /// Clave corta para serializar. Jamás «http», «https» ni «file»: un
+            /// prefijo así colisionaría con URLs guardadas en el futuro.
+            pub const fn key(self) -> &'static str {
+                match self {
+                    $( $(#[$m])* SourceId::$v => $k, )+
+                }
+            }
+
+            /// Desde su clave; lo desconocido es `None`.
+            pub fn from_key(k: &str) -> Option<Self> {
+                match k {
+                    $( $(#[$m])* $k => Some(SourceId::$v), )+
+                    _ => None,
+                }
+            }
+        }
+    };
 }
 
-/// La fuente por omisión es la única que existe hoy: así un `Page`/`Item`
-/// recién construido ya está sellado sin tocar sus literales.
+fuentes! {
+    #[doc = "La fuente original de la app (YouTube vía yt-dlp)."]
+    V1 => "v1",
+    #[cfg(debug_assertions)]
+    #[doc = "Fuente de prueba, sólo en depuración (ver `source::fixture`)."]
+    Fixture => "fx",
+}
+
+/// La fuente por omisión es la única real: así un `Page`/`Item` recién
+/// construido ya está sellado sin tocar sus literales.
 impl Default for SourceId {
     fn default() -> Self {
         SourceId::V1
@@ -31,32 +69,6 @@ impl Default for SourceId {
 impl SourceId {
     /// Fuente de los datos históricos (guardados sin prefijo).
     pub const LEGACY: SourceId = SourceId::V1;
-
-    /// Todas las fuentes compiladas: la de prueba sólo en depuración.
-    #[cfg(not(debug_assertions))]
-    pub const ALL: &'static [SourceId] = &[SourceId::V1];
-    /// Todas las fuentes compiladas, con la de prueba delante de las reales.
-    #[cfg(debug_assertions)]
-    pub const ALL: &'static [SourceId] = &[SourceId::V1, SourceId::Fixture];
-
-    /// Clave corta para serializar. Jamás «http», «https» ni «file»: un
-    /// prefijo así colisionaría con URLs/ridas guardadas en el futuro.
-    pub const fn key(self) -> &'static str {
-        match self {
-            SourceId::V1 => "v1",
-            #[cfg(debug_assertions)]
-            SourceId::Fixture => "fx",
-        }
-    }
-
-    pub fn from_key(k: &str) -> Option<Self> {
-        match k {
-            "v1" => Some(SourceId::V1),
-            #[cfg(debug_assertions)]
-            "fx" => Some(SourceId::Fixture),
-            _ => None,
-        }
-    }
 }
 
 /// Identidad de un elemento: fuente + id crudo.

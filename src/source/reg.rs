@@ -8,24 +8,16 @@ use crate::ids::SourceId;
 use crate::source::adapter::Source;
 use crate::source::v1::V1;
 
-/// Un adaptador por fuente, en el orden de `SourceId::ALL`. La de prueba sólo
-/// va en depuración: en release no ocupa sitio ni aparece en la interfaz.
-#[cfg(debug_assertions)]
-static ADAPTADORES: [&dyn Source; SourceId::ALL.len()] = [&V1, &crate::source::fixture::Fixture];
-#[cfg(not(debug_assertions))]
-static ADAPTADORES: [&dyn Source; SourceId::ALL.len()] = [&V1];
-
 /// Adaptador de esa fuente.
+///
+/// `match` SIN comodín: una variante nueva de `SourceId` no compila hasta que
+/// aquí se le da adaptador. `SourceId::ALL` da el orden; esto da la búsqueda.
 pub fn get(id: SourceId) -> &'static dyn Source {
-    ADAPTADORES[pos(id)]
-}
-
-/// Posición de la fuente en `ALL` (y en el registro).
-fn pos(id: SourceId) -> usize {
-    SourceId::ALL
-        .iter()
-        .position(|s| *s == id)
-        .expect("fuente de ALL sin adaptador")
+    match id {
+        SourceId::V1 => &V1,
+        #[cfg(debug_assertions)]
+        SourceId::Fixture => &crate::source::fixture::Fixture,
+    }
 }
 
 #[cfg(test)]
@@ -33,25 +25,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn el_registro_cubre_all_en_orden_y_sin_repetir() {
-        assert_eq!(ADAPTADORES.len(), SourceId::ALL.len());
-        for (i, id) in SourceId::ALL.iter().enumerate() {
-            assert_eq!(ADAPTADORES[i].id(), *id, "adaptador fuera de sitio");
-            assert_eq!(get(*id).id(), *id);
-        }
-        for (i, a) in ADAPTADORES.iter().enumerate() {
-            for b in &ADAPTADORES[i + 1..] {
-                assert_ne!(a.id(), b.id(), "adaptador repetido");
-            }
+    fn cada_fuente_de_all_tiene_su_adaptador() {
+        for id in SourceId::ALL {
+            assert_eq!(get(*id).id(), *id, "adaptador cruzado");
+            assert!(!get(*id).name().is_empty());
+            assert_eq!(SourceId::from_key(id.key()), Some(*id));
         }
     }
 
     #[test]
-    fn los_nombres_no_se_repiten() {
-        // Dos fuentes con el mismo nombre son indistinguibles en la interfaz.
-        for (i, a) in ADAPTADORES.iter().enumerate() {
-            for b in &ADAPTADORES[i + 1..] {
-                assert_ne!(a.name(), b.name());
+    fn all_no_repite_fuentes_ni_nombres() {
+        for (i, id) in SourceId::ALL.iter().enumerate() {
+            for otra in &SourceId::ALL[i + 1..] {
+                assert_ne!(id, otra, "fuente repetida");
+                // Dos fuentes con el mismo nombre son indistinguibles en la
+                // interfaz.
+                assert_ne!(get(*id).name(), get(*otra).name());
             }
         }
     }
