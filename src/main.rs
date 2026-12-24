@@ -3486,6 +3486,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mpv = Rc::new(mpv);
 
     let downloads = Rc::new(VecModel::<DownloadItem>::default());
+    // En depuración se puede arrancar en otra fuente (la de prueba): la
+    // interfaz no tiene aún selector y así se puede recorrer a mano.
+    #[cfg(debug_assertions)]
+    let fuente_inicial = std::env::var("YTMPV_SOURCE")
+        .ok()
+        .and_then(|k| crate::ids::SourceId::from_key(&k))
+        .unwrap_or_default();
+    #[cfg(not(debug_assertions))]
+    let fuente_inicial = crate::ids::SourceId::default();
     let state = Rc::new(State {
         app: app.as_weak(),
         mpv: mpv.clone(),
@@ -3527,7 +3536,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         live_started: Cell::new(None),
         live_dvr: RefCell::new(None),
         live_opening: Cell::new(0),
-        source: Cell::default(),
+        source: Cell::new(fuente_inicial),
         shorts: RefCell::default(),
         playback_heights: RefCell::new(vec![config.playback_height]),
         video_height: Cell::new(0),
