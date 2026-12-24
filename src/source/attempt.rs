@@ -104,8 +104,11 @@ mod tests {
     fn el_orden_empieza_por_la_fuente_en_curso() {
         let unica = SourceId::V1;
         let lista = orden(Cap::Search, unica);
-        assert_eq!(lista.len(), 1);
+        // La actual va PRIMERO aunque en `ALL` vaya detrás.
         assert_eq!(lista[0].id(), unica);
+        // Y no se repite.
+        assert_eq!(lista.len(), SourceId::ALL.len());
+        assert_eq!(lista.iter().filter(|s| s.id() == unica).count(), 1);
     }
 
     #[test]

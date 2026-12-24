@@ -8,6 +8,8 @@
 pub mod adapter;
 pub mod attempt;
 pub mod cap;
+#[cfg(debug_assertions)]
+pub mod fixture;
 #[allow(dead_code)]
 pub mod reg;
 #[allow(dead_code)]

@@ -1994,6 +1994,8 @@ use crate::ids::ContentId;
 pub fn video_thumb_url(id: &ContentId) -> String {
     match id.source {
         crate::ids::SourceId::V1 => video_thumb(&id.id),
+        #[cfg(debug_assertions)]
+        crate::ids::SourceId::Fixture => format!("fijo-miniatura-{}", id.id),
     }
 }
 

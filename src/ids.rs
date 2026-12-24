@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 pub enum SourceId {
     /// La fuente original de la app (YouTube vía yt-dlp).
     V1,
+    /// Fuente de prueba, sólo en compilaciones de depuración (ver `source::fixture`).
+    #[cfg(debug_assertions)]
+    Fixture,
 }
 
 /// La fuente por omisión es la única que existe hoy: así un `Page`/`Item`
@@ -29,20 +32,28 @@ impl SourceId {
     /// Fuente de los datos históricos (guardados sin prefijo).
     pub const LEGACY: SourceId = SourceId::V1;
 
-    /// Todas las fuentes compiladas (el registro extiende esto en S6).
+    /// Todas las fuentes compiladas: la de prueba sólo en depuración.
+    #[cfg(not(debug_assertions))]
     pub const ALL: &'static [SourceId] = &[SourceId::V1];
+    /// Todas las fuentes compiladas, con la de prueba delante de las reales.
+    #[cfg(debug_assertions)]
+    pub const ALL: &'static [SourceId] = &[SourceId::V1, SourceId::Fixture];
 
     /// Clave corta para serializar. Jamás «http», «https» ni «file»: un
     /// prefijo así colisionaría con URLs/ridas guardadas en el futuro.
     pub const fn key(self) -> &'static str {
         match self {
             SourceId::V1 => "v1",
+            #[cfg(debug_assertions)]
+            SourceId::Fixture => "fx",
         }
     }
 
     pub fn from_key(k: &str) -> Option<Self> {
         match k {
             "v1" => Some(SourceId::V1),
+            #[cfg(debug_assertions)]
+            "fx" => Some(SourceId::Fixture),
             _ => None,
         }
     }

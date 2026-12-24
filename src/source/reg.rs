@@ -8,7 +8,11 @@ use crate::ids::SourceId;
 use crate::source::adapter::Source;
 use crate::source::v1::V1;
 
-/// Un adaptador por fuente, en el orden de `SourceId::ALL`.
+/// Un adaptador por fuente, en el orden de `SourceId::ALL`. La de prueba sólo
+/// va en depuración: en release no ocupa sitio ni aparece en la interfaz.
+#[cfg(debug_assertions)]
+static ADAPTADORES: [&dyn Source; SourceId::ALL.len()] = [&V1, &crate::source::fixture::Fixture];
+#[cfg(not(debug_assertions))]
 static ADAPTADORES: [&dyn Source; SourceId::ALL.len()] = [&V1];
 
 /// Adaptador de esa fuente.
