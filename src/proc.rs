@@ -73,11 +73,13 @@ pub fn signal(id: GroupId, sig: i32) -> bool {
 /// al que un barrido dejó tomado sin llegar a matarlo. Devuelve cuántos grupos
 /// había.
 pub fn kill_registered() -> usize {
-    let pids: Vec<i32> = reg().live.values().copied().collect();
-    for p in &pids {
+    // Bajo el mismo cerrojo que inscribe y olvida: si se copiara la lista, un
+    // grupo dado de baja entre la copia y la señal recibiría un pgid ajeno.
+    let r = reg();
+    for p in r.live.values() {
         killpg(*p, libc::SIGKILL);
     }
-    pids.len()
+    r.live.len()
 }
 
 /// Olvida el grupo (ya cosechado). Un `kill` posterior no debe señalizar un

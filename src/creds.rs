@@ -184,31 +184,27 @@ fn quitar(p: &Path) -> std::io::Result<()> {
 }
 
 impl Alcance {
-    /// Ruta que hay que usar para ABRIR (ruta del ayudante), manda el más
-    /// reciente igual que en la lectura. No valida el contenido: para eso está
-    /// `read`.
+    /// Ruta del fichero que corresponde a la sesión vigente. Resuelve por
+    /// `read`, así que sí valida y sí aplica «gana el más reciente»: se devuelve
+    /// la ruta cuyo contenido coincide con el texto resuelto. El legado sólo
+    /// sale si lo adoptado no se pudo publicar.
     fn path(&self, a: &Artifact) -> PathBuf {
         let new = self.dir.join(a.file);
-        if new.exists() {
-            let old = self.legado(a).filter(|p| p.exists());
-            if let Some(old) = old {
-                // Sólo cede ante el legado si de verdad es más reciente.
-                let tiempos = (
-                    old.metadata().and_then(|m| m.modified()),
-                    new.metadata().and_then(|m| m.modified()),
-                );
-                if let (Ok(o), Ok(n)) = tiempos {
-                    if o > n {
-                        return old;
-                    }
-                }
-            }
+        let Some(texto) = self.read(a) else {
             return new;
+        };
+        let candidatas: Vec<PathBuf> = [new.clone()].into_iter().chain(self.legado(a)).collect();
+        for p in candidatas {
+            let igual = std::fs::read_to_string(&p)
+                .ok()
+                .and_then(|t| validar(a.kind, &t).ok())
+                .as_deref()
+                == Some(texto.as_str());
+            if igual {
+                return p;
+            }
         }
-        match self.legado(a) {
-            Some(old) if old.exists() => old,
-            _ => new,
-        }
+        new
     }
 
     fn read(&self, a: &Artifact) -> Option<String> {
@@ -682,19 +678,31 @@ mod tests {
     }
 
     #[test]
-    fn path_sigue_la_regla_del_mas_reciente() {
+    fn el_vacio_vale_como_jar_y_como_cierre() {
+        // El cierre publica la cadena vacía: si el validador la rechazara,
+        // todo cierre tomaría el camino de emergencia.
+        assert_eq!(validar(Kind::CookieJar, "").unwrap(), "");
+    }
+
+    #[test]
+    fn la_ruta_sale_del_texto_vigente_y_no_del_legado_crudo() {
         let base = base_tmp();
         let al = alcance(&base, id());
         al.write(fila(), JAR).unwrap();
         let nuevo = al.path(fila());
         let legado = base.join("youtube-cookies.txt");
-        std::fs::write(&legado, JAR).unwrap();
+        // Legado inválido y MÁS nuevo: la ruta no puede ser la suya.
+        std::fs::write(&legado, "basura sin campos\n").unwrap();
         fijar(&nuevo, ahora_menos(600));
         fijar(&legado, ahora_menos(60));
-        assert_eq!(al.path(fila()), legado, "el legado es el más reciente");
-        std::fs::write(&legado, JAR).unwrap();
-        fijar(&legado, ahora_menos(900)); // más antiguo que el nuevo (600)
-        assert_eq!(al.path(fila()), nuevo, "manda el nuevo");
+        assert_eq!(al.path(fila()), nuevo, "ruta de un legado inválido");
+        // Legado válido y más nuevo: se adopta y se publica, así que la ruta
+        // vigente sigue siendo el jar nuevo (con el texto del legado).
+        std::fs::write(&legado, JAR.replace("abc", "del-legado")).unwrap();
+        fijar(&legado, ahora_menos(30));
+        assert_eq!(al.path(fila()), nuevo);
+        let texto = std::fs::read_to_string(&nuevo).unwrap();
+        assert!(texto.contains("del-legado"), "no se adoptó: {texto:?}");
         let _ = std::fs::remove_dir_all(&base);
     }
 
