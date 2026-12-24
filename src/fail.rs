@@ -150,10 +150,16 @@ impl Fail {
 }
 
 /// Contexto para componer mensajes: quién pregunta y cómo.
+#[derive(Default)]
 pub struct MsgCx {
     pub signed_in: bool,
     /// VPN reconocida en la última comprobación de robots, si hubo.
     pub via: Option<&'static str>,
+}
+
+/// Texto para las costuras que todavía hablan en `String`.
+pub fn texto(f: &Fail) -> String {
+    message(f, &MsgCx::default())
 }
 
 /// Mensaje para el usuario. ÚNICO punto que traduce errores.

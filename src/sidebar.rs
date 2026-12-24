@@ -15,12 +15,17 @@ use slint::{Model, VecModel};
 
 use crate::nav::{Route, Window};
 use crate::util::{file_age, load_json, write_atomic};
-use crate::youtube::{self, SubChannel};
+use crate::youtube::SubChannel;
 use crate::{background, on_ui, thumbs, SideChannel, State};
 
 const REFRESH_SECS: u64 = 12 * 3600;
 /// Filas que se suponen a la vista hasta que la lista lo diga.
 const FIRST_ROWS: usize = 20;
+
+/// Adaptador de la fuente de la barra (la de la navegación, hoy la única).
+fn src() -> &'static dyn crate::source::adapter::Source {
+    crate::source::reg::get(crate::ids::SourceId::default())
+}
 
 #[derive(Default)]
 pub struct SideChannels {
@@ -90,7 +95,7 @@ impl State {
     /// la lista; con las cookies del navegador quedan los seguidos aquí.
     pub fn refresh_side_channels(self: &Rc<Self>) {
         let path = saved_path();
-        let channels: Vec<SubChannel> = if youtube::signed_in() {
+        let channels: Vec<SubChannel> = if src().signed_in() {
             load_json(&path)
         } else {
             forget_saved();
@@ -100,10 +105,15 @@ impl State {
         *self.side.all.borrow_mut() = channels;
         self.rebuild_side_channels();
         let stale = file_age(&path).is_none_or(|age| age.as_secs() > REFRESH_SECS);
-        if youtube::code_session() && stale && !self.side.fetching.replace(true) {
+        if src().code_session() && stale && !self.side.fetching.replace(true) {
             let session = self.side.session.get();
             background(
-                || youtube::feed("FEsubscriptions").map(|p| p.channels),
+                || {
+                    src()
+                        .subscriptions()
+                        .map(Some)
+                        .map_err(|f| crate::fail::texto(&f))
+                },
                 move |st, result| {
                     if st.side.session.get() != session {
                         return;
@@ -120,7 +130,7 @@ impl State {
     /// Canales de la cuenta recién llegados (también con la página de
     /// Suscripciones). Si no han cambiado, sólo se renueva la fecha del archivo.
     pub fn set_account_channels(&self, channels: Vec<SubChannel>) {
-        if !youtube::code_session() {
+        if !src().code_session() {
             return;
         }
         let same = file_age(&saved_path()).is_some()
@@ -225,7 +235,7 @@ impl State {
             }
             let window = side.window.clone();
             thumbs::request(
-                &youtube::avatar_sized(&c.avatar, 48),
+                &src().avatar(&c.avatar, 48),
                 move || window.contains(row),
                 move |px| {
                     on_ui(move |st| {

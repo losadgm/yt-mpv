@@ -12,11 +12,11 @@ use std::path::Path;
 /// Llamadas directas permitidas HOY, por fichero. Congeladas: bajar, nunca subir.
 const LIMITE: &[(&str, usize)] = &[
     ("src/account.rs", 3),
-    ("src/library.rs", 3),
-    ("src/main.rs", 19),
-    ("src/nav.rs", 30),
+    ("src/library.rs", 1),
+    ("src/main.rs", 5),
+    ("src/nav.rs", 4),
     ("src/preview.rs", 3),
-    ("src/sidebar.rs", 6),
+    ("src/sidebar.rs", 1),
     ("src/source_rt.rs", 3),
     ("src/thumbs.rs", 1),
 ];

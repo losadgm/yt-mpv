@@ -351,6 +351,8 @@ enum LoadState {
 }
 
 pub struct Entry {
+    /// Fuente de la que es la página (y de la que se pedirán sus datos).
+    source: crate::ids::SourceId,
     route: Route,
     tab: usize,
     list: CardList,
@@ -388,9 +390,10 @@ impl Nav {
     }
 
     /// Añade una página y descarta las que hubiera «hacia delante».
-    fn push(&mut self, route: Route, tab: usize) {
+    fn push(&mut self, route: Route, tab: usize, source: crate::ids::SourceId) {
         self.entries.truncate(self.index + 1);
         self.entries.push(Entry {
+            source,
             route,
             tab,
             list: CardList::new(),
@@ -467,6 +470,11 @@ pub fn watch_url(id: &str) -> String {
     format!("https://www.youtube.com/watch?v={id}")
 }
 
+/// Texto del error para las costuras que todavía hablan en `String`.
+fn por_texto(f: crate::fail::Fail) -> String {
+    crate::fail::texto(&f)
+}
+
 impl State {
     // --- Historial de páginas -------------------------------------------------
 
@@ -475,6 +483,23 @@ impl State {
     }
 
     /// Abre una página nueva (descarta las que hubiera «hacia delante»).
+    /// Adaptador de la fuente en curso.
+    pub fn src(&self) -> &'static dyn crate::source::adapter::Source {
+        crate::source::reg::get(self.source.get())
+    }
+
+    /// Adaptador de la fuente de la página abierta (la de sus datos).
+    fn src_aqui(&self) -> &'static dyn crate::source::adapter::Source {
+        crate::source::reg::get(self.current_source())
+    }
+
+    fn current_source(&self) -> crate::ids::SourceId {
+        self.nav
+            .borrow()
+            .current()
+            .map_or(self.source.get(), |e| e.source)
+    }
+
     pub fn navigate(self: &Rc<Self>, route: Route) {
         let tab = if route == Route::Home {
             self.default_home_tab()
@@ -486,7 +511,8 @@ impl State {
 
     fn open_page(self: &Rc<Self>, route: Route, tab: usize) {
         self.leave_current();
-        self.nav.borrow_mut().push(route, tab);
+        let fuente = self.source.get();
+        self.nav.borrow_mut().push(route, tab, fuente);
         self.enter_current(true);
     }
 
@@ -497,7 +523,7 @@ impl State {
     /// Si se ofrece esa pestaña de Inicio (posición en `HOME_TABS`).
     fn home_tab_visible(&self, tab: usize) -> bool {
         match HOME_TABS[tab].1 {
-            HomeSource::ForYou => youtube::signed_in(),
+            HomeSource::ForYou => self.src().signed_in(),
             HomeSource::Shorts => !self.hide_shorts(),
             _ => true,
         }
@@ -674,7 +700,7 @@ impl State {
                 .borrow()
                 .as_deref()
                 .and_then(crate::ytdlp::youtube_id)
-                .map(|id| youtube::video_thumb(&id));
+                .map(|id| self.src().thumb(&id));
             self.show_poster(poster);
             // Por si mpv no dibuja ninguno nuevo (p. ej. en pausa).
             self.returning_timer.start(
@@ -783,7 +809,7 @@ impl State {
 
         let icons = app.global::<Icons>();
         let (icon, title, text) = match (&e.route, HOME_TABS.get(e.tab).map(|t| t.1)) {
-            (Route::Home, Some(HomeSource::Subscriptions)) if !youtube::signed_in() => (
+            (Route::Home, Some(HomeSource::Subscriptions)) if !self.src().signed_in() => (
                 icons.get_non_starred(),
                 t!("No sigues ningún canal"),
                 t!("Abre un canal y pulsa «Seguir» para ver aquí sus vídeos nuevos. No hace falta cuenta: la lista se guarda en este equipo."),
@@ -825,6 +851,7 @@ impl State {
         };
         self.show_entry();
         self.app().set_browse_scroll(0.0);
+        let s = self.src_aqui();
 
         let spawn = |endpoint: Endpoint, f: Box<dyn FnOnce() -> Result<Page, String> + Send>| {
             background(f, move |st, result| {
@@ -835,12 +862,12 @@ impl State {
             Route::Home => match HOME_TABS[tab].1 {
                 HomeSource::ForYou => spawn(
                     Endpoint::Feed,
-                    Box::new(|| youtube::feed("FEwhat_to_watch")),
+                    Box::new(|| s.feed("FEwhat_to_watch").map_err(por_texto)),
                 ),
                 // Con sesión, las suscripciones de la cuenta; sin ella, los canales seguidos.
-                HomeSource::Subscriptions if youtube::signed_in() => spawn(
+                HomeSource::Subscriptions if s.signed_in() => spawn(
                     Endpoint::Feed,
-                    Box::new(|| youtube::feed("FEsubscriptions")),
+                    Box::new(|| s.feed("FEsubscriptions").map_err(por_texto)),
                 ),
                 HomeSource::Subscriptions => self.load_subscriptions(gen),
                 HomeSource::History => {
@@ -876,10 +903,13 @@ impl State {
                         false,
                     );
                 }
-                HomeSource::Shorts => spawn(Endpoint::Shorts, Box::new(|| youtube::shorts(None))),
+                HomeSource::Shorts => spawn(
+                    Endpoint::Shorts,
+                    Box::new(|| s.shorts(None).map_err(por_texto)),
+                ),
                 HomeSource::Browse(id) => spawn(
                     Endpoint::Browse,
-                    Box::new(move || youtube::browse(id, None)),
+                    Box::new(move || s.browse(id, None).map_err(por_texto)),
                 ),
             },
             Route::Search(q) => {
@@ -889,30 +919,32 @@ impl State {
                     .unwrap_or(SearchFilter::All);
                 spawn(
                     Endpoint::Search,
-                    Box::new(move || youtube::search(&q, filter)),
+                    Box::new(move || s.search(&q, filter).map_err(por_texto)),
                 );
             }
             Route::Channel(id) if !query.is_empty() => spawn(
                 Endpoint::Browse,
-                Box::new(move || youtube::search_channel(&id, &query)),
+                Box::new(move || s.channel_search(&id, &query).map_err(por_texto)),
             ),
             Route::Channel(id) => {
                 spawn(
                     Endpoint::Browse,
                     Box::new(move || match params {
-                        Some(p) => youtube::browse(&id, Some(&p)),
+                        Some(p) => s.browse(&id, Some(&p)).map_err(por_texto),
                         // Primero la pestaña «Vídeos»; algunos canales (temas
                         // musicales, p. ej.) no la tienen.
-                        None => youtube::browse(&id, Some(CHANNEL_VIDEOS_PARAMS))
+                        None => s
+                            .browse(&id, Some(CHANNEL_VIDEOS_PARAMS))
+                            .map_err(por_texto)
                             .ok()
                             .filter(|p| !p.items.is_empty())
-                            .map_or_else(|| youtube::browse(&id, None), Ok),
+                            .map_or_else(|| s.browse(&id, None).map_err(por_texto), Ok),
                     }),
                 );
             }
             Route::Playlist(id) => spawn(
                 Endpoint::Browse,
-                Box::new(move || youtube::browse(&format!("VL{id}"), None)),
+                Box::new(move || s.browse(&format!("VL{id}"), None).map_err(por_texto)),
             ),
             Route::Watch(_) => {}
         }
@@ -1037,8 +1069,9 @@ impl State {
             (e.list.gen, endpoint, token)
         };
         self.app().set_browse_loading_more(true);
+        let s = self.src_aqui();
         background(
-            move || youtube::continuation(endpoint, &token),
+            move || s.continuation(endpoint, &token).map_err(por_texto),
             move |st, result| st.apply_page(gen, result, endpoint, true),
         );
     }
@@ -1156,6 +1189,7 @@ impl State {
             );
             return;
         }
+        let fuente = self.src_aqui();
         let load = move || {
             let mut all: Vec<(Item, i64)> = Vec::new();
             let mut errors = Vec::new();
@@ -1164,7 +1198,9 @@ impl State {
                 let results: Vec<Result<Vec<(Item, i64)>, String>> = std::thread::scope(|s| {
                     let handles: Vec<_> = chunk
                         .iter()
-                        .map(|sub| s.spawn(move || youtube::channel_feed(&sub.id)))
+                        .map(|sub| {
+                            s.spawn(move || fuente.channel_videos(&sub.id).map_err(por_texto))
+                        })
                         .collect();
                     handles
                         .into_iter()
@@ -1199,6 +1235,9 @@ impl State {
     // --- Abrir elementos ------------------------------------------------------
 
     pub fn open_item(self: &Rc<Self>, item: Item) {
+        // El elemento manda: las acciones siguientes van a SU fuente. La
+        // página que se abra ya se lleva la fuente consigo (ver `open_page`).
+        self.source.set(item.source);
         match item.kind {
             Kind::Video => self.open_video(&item.id, Some(&item)),
             Kind::Short => self.open_short(item, Vec::new()),
@@ -1334,8 +1373,9 @@ impl State {
             q.loading = true;
             q.continuation.clone()
         };
+        let s2 = self.src_aqui();
         background(
-            move || youtube::shorts(token.as_deref()),
+            move || s2.shorts(token.as_deref()).map_err(por_texto),
             |st, result| {
                 let mut q = st.shorts.borrow_mut();
                 q.loading = false;
@@ -1384,7 +1424,10 @@ impl State {
     ) {
         if self.current_route() != Some(Route::Watch(url.clone())) {
             self.leave_current();
-            self.nav.borrow_mut().push(Route::Watch(url.clone()), 0);
+            let fuente = self.current_source();
+            self.nav
+                .borrow_mut()
+                .push(Route::Watch(url.clone()), 0, fuente);
         }
         self.enter_watch(&url, video_id, duration);
     }
@@ -1413,7 +1456,7 @@ impl State {
             self.app().invoke_focus_url();
             return;
         }
-        match youtube::classify(text) {
+        match self.src_aqui().classify(text) {
             Target::Search(q) if q.is_empty() => self.go_home(),
             Target::Search(q) => self.navigate(Route::Search(q)),
             Target::Video(id) if text.contains("/shorts/") => self.open_short(
@@ -1425,7 +1468,7 @@ impl State {
                 Vec::new(),
             ),
             Target::Video(id) => {
-                self.hint.borrow_mut().start = youtube::link_start(text);
+                self.hint.borrow_mut().start = self.src_aqui().link_start(text);
                 self.open_video(&id, None)
             }
             Target::Channel(id) => self.navigate(Route::Channel(id)),
@@ -1433,8 +1476,9 @@ impl State {
             Target::OtherUrl(url) => self.open_watch(url, None, None),
             Target::Resolve(url) => {
                 self.toast(t!("Abriendo enlace…"));
+                let s2 = self.src_aqui();
                 background(
-                    move || youtube::resolve(&url),
+                    move || s2.resolve(&url).map_err(por_texto),
                     |st, result| match result {
                         Ok(Target::Video(id)) => st.open_video(&id, None),
                         Ok(Target::Channel(id)) => st.navigate(Route::Channel(id)),
@@ -1475,8 +1519,9 @@ impl State {
             return;
         }
         let id = id.to_string();
+        let s2 = self.src_aqui();
         background(
-            move || youtube::watch(&id),
+            move || s2.watch(&id).map_err(por_texto),
             move |st, result| st.apply_related(gen, result),
         );
     }
@@ -1504,7 +1549,7 @@ impl State {
         app.set_watch_meta(meta.join(" · ").into());
         let desc: String = w.description.chars().take(6000).collect();
         app.set_watch_has_description(!desc.trim().is_empty());
-        let desc = slint::StyledText::from_markdown(&youtube::description_markdown(&desc))
+        let desc = slint::StyledText::from_markdown(&self.src_aqui().description_markdown(&desc))
             .unwrap_or_else(|_| slint::StyledText::from_plain_text(desc.trim()));
         app.set_watch_description(desc);
         app.set_watch_can_follow(!w.channel_id.is_empty());
@@ -1557,8 +1602,9 @@ impl State {
             (r.list.gen, token)
         };
         self.app().set_related_loading_more(true);
+        let s2 = self.src_aqui();
         background(
-            move || youtube::continuation(Endpoint::Next, &token),
+            move || s2.continuation(Endpoint::Next, &token).map_err(por_texto),
             move |st, result| {
                 let mut r = st.related.borrow_mut();
                 if r.list.gen != gen {
@@ -1698,7 +1744,7 @@ impl State {
         self.config.borrow().save();
         *self.subs_cache.borrow_mut() = None;
         self.rebuild_side_channels();
-        if !youtube::signed_in() {
+        if !self.src().signed_in() {
             self.home_source_changed(HomeSource::Subscriptions);
         }
         self.toast(if now_following {
@@ -1871,7 +1917,7 @@ impl State {
     /// ella, los canales seguidos si hay y, si no, Música.
     fn default_home_tab(&self) -> usize {
         let has_subs = !self.config.borrow().subscriptions.is_empty();
-        let source = match (youtube::signed_in(), has_subs) {
+        let source = match (self.src().signed_in(), has_subs) {
             (true, _) => HomeSource::ForYou,
             (false, true) => HomeSource::Subscriptions,
             _ => HomeSource::Browse("UC-9-kyTW8ZkZNDHQJ6FgpwQ"),
@@ -1902,7 +1948,8 @@ fn history_item(h: &HistoryItem) -> Item {
         title: h.title.clone(),
         channel: h.channel.clone(),
         channel_id: h.channel_id.clone(),
-        thumbnail: youtube::video_thumb(&h.id),
+        // La entrada guarda de qué fuente es; aquí se pinta con la suya.
+        thumbnail: crate::source::reg::get(crate::ids::SourceId::default()).thumb(&h.id),
         duration: h.duration.clone(),
         ..Default::default()
     }

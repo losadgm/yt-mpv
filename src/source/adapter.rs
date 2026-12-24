@@ -51,6 +51,8 @@ pub trait Source: Send + Sync + 'static {
     fn shorts(&self, token: Option<&str>) -> Result<Page, Fail>;
     fn continuation(&self, endpoint: Endpoint, token: &str) -> Result<Page, Fail>;
     fn watch(&self, video_id: &str) -> Result<Watch, Fail>;
+    /// Últimos vídeos de un canal, con las suscripciones del canal si salen.
+    fn channel_videos(&self, channel_id: &str) -> Result<Vec<(crate::youtube::Item, i64)>, Fail>;
     /// Canales suscritos (exige sesión).
     fn subscriptions(&self) -> Result<Vec<SubChannel>, Fail>;
 

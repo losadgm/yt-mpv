@@ -97,12 +97,6 @@ pub fn kill_registered() -> usize {
     r.live.len()
 }
 
-/// Olvida el grupo (ya cosechado). Un `kill` posterior no debe señalizar un
-/// pgid que el SO puede haber reutilizado.
-pub fn forget(id: GroupId) {
-    reg().live.remove(&id.0);
-}
-
 /// `waitid` sin cosechar: el zombi retiene al líder (y el pgid) hasta llamar
 /// a `child.wait()`. Reintenta en EINTR. Devuelve `false` si falla por otra
 /// razón (p. ej. ECHILD): entonces el pgid ya NO está garantizado por el zombi.

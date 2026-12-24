@@ -281,6 +281,8 @@ struct State {
     live_dvr: RefCell<Option<stream::Live>>,
     /// Cambia con cada apertura de un directo: sólo vale la última pedida.
     live_opening: Cell<u32>,
+    /// Fuente en la que se navega (la de la página abierta).
+    source: Cell<crate::ids::SourceId>,
     shorts: RefCell<nav::ShortsQueue>,
     /// Alturas de las opciones de calidad del reproductor (ver `playback_format`).
     playback_heights: RefCell<Vec<i32>>,
@@ -577,7 +579,7 @@ impl State {
         if !short {
             stream::clear_preloaded();
         }
-        let poster = poster.or_else(|| ytdlp::youtube_id(url).map(|id| youtube::video_thumb(&id)));
+        let poster = poster.or_else(|| ytdlp::youtube_id(url).map(|id| self.src().thumb(&id)));
         self.show_poster(poster);
         // Los Shorts se repiten hasta pasar al siguiente.
         let _ = self
@@ -1179,7 +1181,7 @@ impl State {
         let mut player_pick = find(&pref);
         let dl_pick = if self.config.borrow().embed_subs {
             find(&pref)
-                .or_else(|| find(&youtube::ui_language()))
+                .or_else(|| find(self.src().ui_language()))
                 .or_else(|| (!tracks.is_empty()).then_some(0))
         } else {
             None
@@ -1527,11 +1529,14 @@ impl State {
             safe_component(track.file_ext())
         ));
         let dest = path.clone();
+        let fuente = self.src();
         background(
             move || {
                 std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
                 let fetch = |t: &SubTrack, retries: u32| -> Result<Vec<u8>, String> {
-                    let data = youtube::fetch_subtitles(&t.url, retries)?;
+                    let data = fuente
+                        .subtitles(&t.url, retries)
+                        .map_err(|f| crate::fail::texto(&f))?;
                     Ok(if t.ext == "json3" {
                         let json = String::from_utf8_lossy(&data);
                         ytdlp::auto_captions_srt(&json, &t.key)
@@ -1553,7 +1558,9 @@ impl State {
                         Some(original) => fetch(&track, 0).or_else(|e| {
                             let srt = fetch(&original, 2)?;
                             ytdlp::translate_srt(&String::from_utf8_lossy(&srt), |texts| {
-                                youtube::translate(texts, &original.key, &track.key)
+                                fuente
+                                    .translate(texts, &original.key, &track.key)
+                                    .map_err(|f| crate::fail::texto(&f))
                             })
                             .map_err(|e2| {
                                 dbg_log(&format!("traducción propia: {e2}"));
@@ -1878,7 +1885,7 @@ impl State {
             fail::message(
                 &fail,
                 &fail::MsgCx {
-                    signed_in: youtube::signed_in(),
+                    signed_in: self.src().signed_in(),
                     via: ytdlp::challenge_vpn(),
                 },
             )
@@ -1946,7 +1953,7 @@ impl State {
                             net::went_offline();
                         }
                         let cx = fail::MsgCx {
-                            signed_in: youtube::signed_in(),
+                            signed_in: st.src().signed_in(),
                             via: ytdlp::challenge_vpn(),
                         };
                         let msg = fail::message(&fail, &cx);
@@ -2083,7 +2090,7 @@ impl State {
             .info
             .borrow()
             .as_ref()
-            .map(|i| i.subtitle_tracks(&youtube::ui_language()))
+            .map(|i| i.subtitle_tracks(self.src().ui_language()))
             .unwrap_or_default();
         self.set_subtitle_tracks(tracks);
         app.set_info_state(2);
@@ -2148,7 +2155,7 @@ impl State {
             return;
         }
         self.toast(t!("Conexión recuperada"));
-        if youtube::signed_in() && app.get_account_name().is_empty() {
+        if self.src().signed_in() && app.get_account_name().is_empty() {
             self.refresh_account();
         }
         self.reload_after_offline();
@@ -2503,7 +2510,7 @@ impl State {
                 let msg = fail::message(
                     &fail,
                     &fail::MsgCx {
-                        signed_in: youtube::signed_in(),
+                        signed_in: self.src().signed_in(),
                         via: ytdlp::challenge_vpn(),
                     },
                 );
@@ -2896,7 +2903,7 @@ impl State {
         let signed_in = session.is_some();
         // yt-dlp sólo sabe usar las cookies (vídeos con restricción de edad).
         let cookies = matches!(session, Some(account::Auth::Cookies(_)));
-        youtube::set_session(session);
+        self.src().set_session(session);
         self.tools.borrow_mut().cookies = cookies.then(account::cookies_path);
         let app = self.app();
         app.set_signed_in(signed_in);
@@ -2911,24 +2918,28 @@ impl State {
 
     /// Nombre y foto de la cuenta; si YouTube ya no acepta la sesión, se cierra.
     fn refresh_account(self: &Rc<Self>) {
-        background(youtube::account_info, |st, result| match result {
-            Ok(Some((name, avatar))) => {
-                st.app().set_account_name(name.into());
-                thumbs::request(
-                    &avatar,
-                    || true,
-                    |px| on_ui(move |st| st.app().set_account_avatar(px.into_image())),
-                );
-            }
-            Ok(None) => {
-                st.toast(t!(
-                    "YouTube ya no acepta la sesión: vuelve a iniciarla desde el menú"
-                ));
-                st.sign_out();
-            }
-            // Sin conexión: se mantiene.
-            Err(e) => eprintln!("yt-mpv: no se pudo comprobar la cuenta: {e}"),
-        });
+        let s = self.src();
+        background(
+            move || s.account().map_err(|f| crate::fail::texto(&f)),
+            |st, result| match result {
+                Ok(Some((name, avatar))) => {
+                    st.app().set_account_name(name.into());
+                    thumbs::request(
+                        &avatar,
+                        || true,
+                        |px| on_ui(move |st| st.app().set_account_avatar(px.into_image())),
+                    );
+                }
+                Ok(None) => {
+                    st.toast(t!(
+                        "YouTube ya no acepta la sesión: vuelve a iniciarla desde el menú"
+                    ));
+                    st.sign_out();
+                }
+                // Sin conexión: se mantiene.
+                Err(e) => eprintln!("yt-mpv: no se pudo comprobar la cuenta: {e}"),
+            },
+        );
     }
 
     fn sign_in(self: &Rc<Self>, index: i32) {
@@ -2967,7 +2978,7 @@ impl State {
 
     fn sign_out(self: &Rc<Self>) {
         // Antes de borrar los archivos: una renovación en marcha los volvería a crear.
-        youtube::set_session(None);
+        self.src().set_session(None);
         account::sign_out();
         self.config.borrow_mut().account_browser = None;
         self.config.borrow().save();
@@ -2996,7 +3007,7 @@ impl State {
             move || account::import(&ytdlp, &account::Browser::saved(&id, &dir)),
             |st, result| {
                 if let Ok(session) = result {
-                    youtube::set_session(Some(account::Auth::Cookies(session)));
+                    st.src().set_session(Some(account::Auth::Cookies(session)));
                 }
                 st.refresh_account();
             },
@@ -3516,6 +3527,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         live_started: Cell::new(None),
         live_dvr: RefCell::new(None),
         live_opening: Cell::new(0),
+        source: Cell::default(),
         shorts: RefCell::default(),
         playback_heights: RefCell::new(vec![config.playback_height]),
         video_height: Cell::new(0),
@@ -3676,14 +3688,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     app.on_load_url(|text| with_state(|st| st.open_input(&text)));
     app.on_url_edited(|text| {
         dbg_log(&format!("editado: {text}"));
+        // Adaptador estático: un `fn` de la interfaz puede capturarlo.
+        let fuente = crate::source::reg::get(crate::ids::SourceId::default());
         with_state(|st| {
             let Some(url) = ytdlp::normalize_url(&text) else {
                 st.autoload.stop();
                 return;
             };
             let current = st.current_url.borrow().as_deref() == Some(url.as_str());
-            if ytdlp::youtube_id(&url).is_none()
-                || (current && youtube::link_start(&text).is_none())
+            if ytdlp::youtube_id(&url).is_none() || (current && fuente.link_start(&text).is_none())
             {
                 st.autoload.stop();
                 return;

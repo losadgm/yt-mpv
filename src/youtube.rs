@@ -10,6 +10,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::account::Auth;
+use crate::ids::SourceId;
 use crate::util::{now_unix, percent_decode, query_param, url_param};
 
 /// Versión del cliente web si no se puede leer la actual de youtube.com.
@@ -36,6 +37,8 @@ pub enum Kind {
 
 #[derive(Clone, Debug, Default)]
 pub struct Item {
+    /// Fuente de la que sale (identidad frente a otras fuentes).
+    pub source: SourceId,
     pub kind: Kind,
     /// Id del vídeo, canal o lista.
     pub id: String,
@@ -70,6 +73,8 @@ pub struct Header {
 
 #[derive(Clone, Debug, Default)]
 pub struct Page {
+    /// Fuente que sirvió la página.
+    pub source: SourceId,
     pub items: Vec<Item>,
     pub continuation: Option<String>,
     pub header: Option<Header>,

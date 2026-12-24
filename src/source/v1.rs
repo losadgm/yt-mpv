@@ -14,6 +14,18 @@ use crate::youtube::{self, Endpoint, Page, SearchFilter, SubChannel, Target, Wat
 /// La fuente original del producto.
 pub struct V1;
 
+impl V1 {
+    /// Sella la fuente en la página y en sus elementos (el contrato las lleva
+    /// para que la interfaz sepa de quién son sin mirar el contexto).
+    fn marca(&self, mut p: Page) -> Page {
+        p.source = SourceId::V1;
+        for i in &mut p.items {
+            i.source = SourceId::V1;
+        }
+        p
+    }
+}
+
 impl Source for V1 {
     fn id(&self) -> SourceId {
         SourceId::V1
@@ -69,31 +81,50 @@ impl Source for V1 {
     }
 
     fn feed(&self, browse_id: &str) -> Result<Page, Fail> {
-        youtube::feed(browse_id).map_err(Fail::from)
+        youtube::feed(browse_id)
+            .map_err(Fail::from)
+            .map(|p| self.marca(p))
     }
 
     fn browse(&self, browse_id: &str, params: Option<&str>) -> Result<Page, Fail> {
-        youtube::browse(browse_id, params).map_err(Fail::from)
+        youtube::browse(browse_id, params)
+            .map_err(Fail::from)
+            .map(|p| self.marca(p))
     }
 
     fn search(&self, query: &str, filter: SearchFilter) -> Result<Page, Fail> {
-        youtube::search(query, filter).map_err(Fail::from)
+        youtube::search(query, filter)
+            .map_err(Fail::from)
+            .map(|p| self.marca(p))
     }
 
     fn channel_search(&self, channel_id: &str, query: &str) -> Result<Page, Fail> {
-        youtube::search_channel(channel_id, query).map_err(Fail::from)
+        youtube::search_channel(channel_id, query)
+            .map_err(Fail::from)
+            .map(|p| self.marca(p))
     }
 
     fn shorts(&self, token: Option<&str>) -> Result<Page, Fail> {
-        youtube::shorts(token).map_err(Fail::from)
+        youtube::shorts(token)
+            .map_err(Fail::from)
+            .map(|p| self.marca(p))
     }
 
     fn continuation(&self, endpoint: Endpoint, token: &str) -> Result<Page, Fail> {
-        youtube::continuation(endpoint, token).map_err(Fail::from)
+        youtube::continuation(endpoint, token)
+            .map_err(Fail::from)
+            .map(|p| self.marca(p))
     }
 
     fn watch(&self, video_id: &str) -> Result<Watch, Fail> {
-        youtube::watch(video_id).map_err(Fail::from)
+        youtube::watch(video_id).map_err(Fail::from).map(|mut w| {
+            w.related = self.marca(w.related);
+            w
+        })
+    }
+
+    fn channel_videos(&self, channel_id: &str) -> Result<Vec<(crate::youtube::Item, i64)>, Fail> {
+        youtube::channel_feed(channel_id).map_err(Fail::from)
     }
 
     fn subscriptions(&self) -> Result<Vec<SubChannel>, Fail> {

@@ -128,7 +128,7 @@ pub fn thumbnail(id: &ContentId) -> String {
     if p.is_file() {
         format!("file://{}", p.display())
     } else {
-        crate::youtube::video_thumb_url(id)
+        crate::source::reg::get(id.source).thumb_url(id)
     }
 }
 
@@ -144,7 +144,8 @@ pub fn save_thumbs(ids: Vec<ContentId>) {
     std::thread::spawn(move || {
         let _ = std::fs::create_dir_all(thumb_path(&missing[0]).parent().unwrap());
         for id in missing {
-            let Ok(bytes) = crate::youtube::fetch_bytes(&crate::youtube::video_thumb_url(&id))
+            let Ok(bytes) =
+                crate::youtube::fetch_bytes(&crate::source::reg::get(id.source).thumb_url(&id))
             else {
                 return;
             };

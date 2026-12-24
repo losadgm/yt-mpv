@@ -4,7 +4,7 @@
 //! de `ALL`, así que olvidar una fuente es un error de compilación, y el orden
 //! está comprobado por test. Sin E/S: los adaptadores son constantes.
 
-use crate::ids::{self, SourceId};
+use crate::ids::SourceId;
 use crate::source::adapter::Source;
 use crate::source::v1::V1;
 

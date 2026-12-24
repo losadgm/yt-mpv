@@ -17,9 +17,18 @@ pub enum SourceId {
     V1,
 }
 
+/// La fuente por omisión es la única que existe hoy: así un `Page`/`Item`
+/// recién construido ya está sellado sin tocar sus literales.
+impl Default for SourceId {
+    fn default() -> Self {
+        SourceId::V1
+    }
+}
+
 impl SourceId {
     /// Fuente de los datos históricos (guardados sin prefijo).
     pub const LEGACY: SourceId = SourceId::V1;
+
     /// Todas las fuentes compiladas (el registro extiende esto en S6).
     pub const ALL: &'static [SourceId] = &[SourceId::V1];
 
