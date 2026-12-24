@@ -20,6 +20,7 @@ mod preview;
 mod proc;
 mod progress;
 mod sidebar;
+mod source;
 mod source_rt;
 mod store;
 mod stream;

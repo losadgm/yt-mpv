@@ -6,6 +6,7 @@
 //! componen al MOSTRAR ([`message`]), con el idioma de la interfaz vigente y
 //! el contexto ([`MsgCx`]) puesto por quien muestra.
 
+use crate::source::cap::Cap;
 use crate::ytdlp::CaptionFailure;
 
 /// Cómo ha fallado una operación sobre contenido.
@@ -39,6 +40,13 @@ pub enum Fail {
     Cancelled,
     /// Estreno/directo/órdenes que no se pueden servir así.
     Unsupported,
+    /// La fuente no ofrece esta acción (ver [`Cap`]). No es definitivo: otra
+    /// fuente puede saber hacerla.
+    #[allow(dead_code)] // en uso desde el intento entre fuentes (S6-8)
+    NotSupported(Cap),
+    /// La fuente no respondió a tiempo. Tampoco es definitivo.
+    #[allow(dead_code)] // en uso desde el intento entre fuentes (S6-8)
+    TimedOut,
     /// Fallo de subtítulos (nunca del medio: se degrada).
     Captions(CaptionFailure),
     /// No se pudo lanzar el ayudante.
@@ -49,6 +57,79 @@ pub enum Fail {
     BadResponse(String),
     /// Otra cosa, con el texto crudo dentro.
     Other(String),
+}
+
+#[allow(dead_code)] // código de transporte: en uso desde el adaptador de prueba (S6-9)
+impl Fail {
+    /// Código estable y corto: viaja por la red de un adaptador de prueba y
+    /// sirve de clave. No es texto para el usuario.
+    pub fn code(&self) -> String {
+        match self {
+            Fail::Offline => "offline".into(),
+            Fail::Challenge => "challenge".into(),
+            Fail::Forbidden(_) => "forbidden".into(),
+            Fail::AgeRestricted { via_sign_in } => {
+                format!("age:{via_sign_in}")
+            }
+            Fail::Private => "private".into(),
+            Fail::MembersOnly => "members".into(),
+            Fail::SignIn => "signin".into(),
+            Fail::Unavailable { removed } => format!("unavailable:{removed}"),
+            Fail::NotSingleItem => "notsingle".into(),
+            Fail::NoFormats => "noformats".into(),
+            Fail::Cancelled => "cancelled".into(),
+            Fail::Unsupported => "unsupported".into(),
+            Fail::NotSupported(c) => format!("notsupported:{}", c.code()),
+            Fail::TimedOut => "timedout".into(),
+            Fail::Captions(_) => "captions".into(),
+            Fail::Spawn(_) => "spawn".into(),
+            Fail::HelperExit(_) => "helperexit".into(),
+            Fail::BadResponse(_) => "badresponse".into(),
+            Fail::Other(t) => format!("other:{t}"),
+        }
+    }
+
+    /// Vuelve del código; lo que no entiende lo conserva como [`Fail::Other`].
+    pub fn from_code(c: &str) -> Fail {
+        let (clave, resto) = c.split_once(':').unwrap_or((c, ""));
+        match clave {
+            "offline" => Fail::Offline,
+            "challenge" => Fail::Challenge,
+            "forbidden" => Fail::Forbidden(resto.into()),
+            "age" => Fail::AgeRestricted {
+                via_sign_in: resto == "true",
+            },
+            "private" => Fail::Private,
+            "members" => Fail::MembersOnly,
+            "signin" => Fail::SignIn,
+            "unavailable" => Fail::Unavailable {
+                removed: resto == "true",
+            },
+            "notsingle" => Fail::NotSingleItem,
+            "noformats" => Fail::NoFormats,
+            "cancelled" => Fail::Cancelled,
+            "unsupported" => Fail::Unsupported,
+            "notsupported" => Fail::NotSupported(Cap::from_code(resto).unwrap_or(Cap::Classify)),
+            "timedout" => Fail::TimedOut,
+            "spawn" => Fail::Spawn(resto.into()),
+            "helperexit" => Fail::HelperExit(resto.into()),
+            "badresponse" => Fail::BadResponse(resto.into()),
+            "other" => Fail::Other(resto.into()),
+            _ => Fail::from(c.to_owned()),
+        }
+    }
+}
+
+/// Texto crudo de una frontera: se clasifica UNA vez aquí.
+impl From<String> for Fail {
+    fn from(raw: String) -> Fail {
+        match crate::ytdlp::classify(&raw) {
+            // `classify` devuelve `Other` cuando no reconoce: se conserva el
+            // texto tal cual, que es justo lo que trae.
+            Fail::Other(_) => Fail::Other(raw),
+            otro => otro,
+        }
+    }
 }
 
 /// ¿Se acabó aquí? Cierto exactamente donde el mensaje del usuario es
@@ -125,6 +206,8 @@ pub fn message(f: &Fail, cx: &MsgCx) -> String {
                 t!("Subtítulos no disponibles; descargando sin ellos…").into()
             }
         },
+        Fail::NotSupported(cap) => t!("Esta fuente no permite {}.", cap.name()),
+        Fail::TimedOut => t!("La fuente tardó demasiado en responder.").into(),
         Fail::Spawn(e) => t!("No se pudo ejecutar yt-dlp: {}", e),
         Fail::HelperExit(e) => t!("yt-dlp terminó con {}", e),
         Fail::BadResponse(e) => t!("Respuesta de yt-dlp no válida: {}", e),
@@ -146,6 +229,49 @@ mod tests {
     /// Tabla exigida por la revisión: una muestra cruda por rama, comparando
     /// con los mensajes EXACTOS que daba la antigua `friendly_error` (vacíos:
     /// ramas que entonces no tenían mensaje y caían al intento con mpv).
+    #[test]
+    fn los_codigos_van_y_vuelven() {
+        // `code` es la forma de transporte del adaptador de prueba: se compara
+        // que el viaje de ida y vuelta no cambie de código (el texto de dentro
+        // sí puede perderse, es sólo adorno del error).
+        let casos = [
+            Fail::Offline,
+            Fail::Challenge,
+            Fail::Forbidden("x".into()),
+            Fail::AgeRestricted { via_sign_in: true },
+            Fail::Private,
+            Fail::MembersOnly,
+            Fail::SignIn,
+            Fail::Unavailable { removed: true },
+            Fail::NotSingleItem,
+            Fail::NoFormats,
+            Fail::Cancelled,
+            Fail::Unsupported,
+            Fail::NotSupported(crate::source::cap::Cap::Downloads),
+            Fail::TimedOut,
+            Fail::Spawn("x".into()),
+            Fail::HelperExit("x".into()),
+            Fail::BadResponse("x".into()),
+            Fail::Other("un texto raro".into()),
+        ];
+        for f in casos {
+            let c = f.code();
+            assert_eq!(Fail::from_code(&c).code(), c, "el código {c} cambió");
+        }
+    }
+
+    #[test]
+    fn el_texto_crudo_se_clasifica_una_vez() {
+        assert_eq!(
+            Fail::from("ERROR: Private video. Sign in if".to_owned()),
+            Fail::Private
+        );
+        assert_eq!(
+            Fail::from("algo que no reconozco".to_owned()),
+            Fail::Other("algo que no reconozco".to_owned())
+        );
+    }
+
     #[test]
     fn clasificacion_y_mensajes_por_rama() {
         let cx = |signed_in: bool| MsgCx {
