@@ -2004,6 +2004,16 @@ impl Worker {
         self.jar.as_deref()
     }
 
+    /// Grupo de proceso, para señalizarlo desde fuera (cosecha sin bloquear).
+    pub(crate) fn grupo(&self) -> crate::proc::GroupId {
+        self.group
+    }
+
+    /// Hijo, para sondear su salida (`try_wait`) sin esperar.
+    pub(crate) fn hijo_mut(&mut self) -> &mut std::process::Child {
+        &mut self.child
+    }
+
     pub(crate) fn is_idle(&self) -> bool {
         self.waiting
             .lock()
@@ -2125,6 +2135,13 @@ pub fn close_worker() {
     // Exit: cierre de un solo sentido; ocupado = en uso, lo cubre el registro
     // de procesos del barrido de salida (aquí nunca se bloquea).
     let _ = crate::source_rt::primary().close_all();
+    // Ahora sí se espera a que los matados terminen. Sin esto el proceso puede
+    // salir antes de cosecharlos y quedan sin padre (los adopta el PID 1). El
+    // tope acota la salida: un terco no puede retener al usuario.
+    let terco = crate::source_rt::primary().drain_dying(std::time::Duration::from_secs(3));
+    if terco > 0 {
+        eprintln!("yt-mpv: {terco} ayudante(s) no terminaron; los cosecha el sistema");
+    }
 }
 
 #[derive(Deserialize)]
@@ -2161,9 +2178,14 @@ fn worker_extract_in(
     let asked = Instant::now();
     let slot_ = rt.slot(crate::source_rt::SourceId::Primary);
     // Relevo por binario/fecha/agotamiento: se saca y se descarta antes.
-    drop(slot_.try_take_if(|w, _| {
+    if let Some((mut viejo, _)) = slot_.try_take_if(|w, _, _| {
         w.bin != bin || w.mtime != mtime_of(&bin) || (w.served >= WORKER_MAX_SERVED && w.is_idle())
-    }));
+    }) {
+        // Matar y encolar, no esperar: el extracto no debe pagar el `wait`.
+        use crate::source_rt::Reapable as _;
+        viejo.begin_kill();
+        slot_.encolar_muerte(viejo);
+    }
     let spawn =
         |jar: Option<&Path>| spawn_worker(&bin, jar).ok_or(crate::source_rt::RtError::Unavailable);
     // El jar vigente viaja al arranque: si cambia, el hueco releva solo.

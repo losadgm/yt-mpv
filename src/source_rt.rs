@@ -36,6 +36,11 @@ pub(crate) trait Reapable: Send {
     /// Ruta del fichero de credenciales con el que se arrancó, si alguna.
     /// Cambiarla obliga a relevar el proceso.
     fn jar_path(&self) -> Option<&std::path::Path>;
+    /// Empieza la muerte SIN bloquear: mata el grupo y no espera.
+    fn begin_kill(&mut self);
+    /// ¿Ya terminó? Cosecha y olvida el grupo para que el `Drop` final no
+    /// vuelva a señalizar un pgid que puede estar reutilizado. No bloquea.
+    fn gone(&mut self) -> bool;
 }
 
 /// Fuentes conocidas. El índice es estable: hay una aserción de compilación
@@ -102,6 +107,10 @@ struct SlotState<W> {
 pub(crate) struct Slot<W> {
     epoch: AtomicU64,
     state: Mutex<SlotState<W>>,
+    /// Trabajadores ya sacados de este hueco y matados, esperando a terminar.
+    /// Sustituyen a los hilos de descarte: sin hilo por cosecha no hay fallo de
+    /// `spawn` que bloquee el barrido ni hilos pendientes al salir.
+    dying: Mutex<Vec<W>>,
 }
 
 impl<W: Reapable> Default for Slot<W> {
@@ -112,6 +121,7 @@ impl<W: Reapable> Default for Slot<W> {
                 worker: None,
                 last_use: Instant::now(),
             }),
+            dying: Mutex::new(Vec::new()),
         }
     }
 }
@@ -177,14 +187,23 @@ impl<W: Reapable> Slot<W> {
 
     /// Saca el trabajador si el predicado lo da por cosechable. Suelta el
     /// cerrojo antes de devolverlo (quien lo llama lo deja caer).
-    pub(crate) fn try_take_if(&self, p: impl FnOnce(&W, Instant) -> bool) -> Option<W> {
+    pub(crate) fn try_take_if(
+        &self,
+        p: impl FnOnce(&W, Instant, bool) -> bool,
+    ) -> Option<(W, bool)> {
         let mut st = match self.state.try_lock() {
             Ok(g) => g,
             Err(TryLockError::Poisoned(e)) => e.into_inner(),
             Err(TryLockError::WouldBlock) => return None,
         };
+        let sembrado = match st.worker.as_ref() {
+            Some((e, _)) => *e != self.epoch.load(Ordering::Acquire),
+            None => return None,
+        };
         match st.worker.as_ref() {
-            Some((_, w)) if p(w, st.last_use) => st.worker.take().map(|(_, w)| w),
+            Some((_, w)) if p(w, st.last_use, sembrado) => {
+                st.worker.take().map(|(_, w)| (w, sembrado))
+            }
             _ => None,
         }
     }
@@ -192,6 +211,8 @@ impl<W: Reapable> Slot<W> {
     /// Retira el trabajador por relevo subiendo la época. `true` = el cerrojo
     /// estaba tomado (barrido, otro `with`); el sello invalida igualmente lo
     /// que estuviera en curso, así que el relevo es efectivo sin bloquear.
+    /// Con el cerrojo tomado el trabajador se saca aquí; si no, lo cosecha el
+    /// barrido en cuanto suelta (el sello ya no coincide).
     pub(crate) fn retire(&self) -> bool {
         self.epoch.fetch_add(1, Ordering::AcqRel);
         let mut st = match self.state.try_lock() {
@@ -201,8 +222,40 @@ impl<W: Reapable> Slot<W> {
         };
         let old = st.worker.take().map(|(_, w)| w);
         drop(st);
-        drop(old);
+        // Fuera del cerrojo del hueco: matar no debe retenerlo.
+        if let Some(mut w) = old {
+            w.begin_kill();
+            self.encolar_muerte(w);
+        }
         false
+    }
+
+    /// Apunta un trabajador ya matado para ir comprobando su salida.
+    pub(crate) fn encolar_muerte(&self, w: W) {
+        lock(&self.dying).push(w);
+    }
+
+    /// Recoge los que ya terminaron. Devuelve cuántos quedan vivos.
+    fn poll_dying(&self) -> usize
+    where
+        W: 'static,
+    {
+        let mut muertos = Vec::new();
+        let vivos = {
+            let mut d = lock(&self.dying);
+            let mut i = 0;
+            while i < d.len() {
+                if d[i].gone() {
+                    muertos.push(d.swap_remove(i));
+                } else {
+                    i += 1;
+                }
+            }
+            d.len()
+        };
+        // Los `Drop` ocurren aquí, ya sin el cerrojo de la lista.
+        drop(muertos);
+        vivos
     }
 
     #[cfg(test)]
@@ -283,50 +336,80 @@ impl<W: Reapable> Runtime<W> {
         &self.slots[id as usize]
     }
 
-    /// Cosecha los huecos inactivos. Inyectable `now` para pruebas.
+    /// Cosecha los huecos inactivos y los ya sembrados por un relevo. Inyectable
+    /// `now` para pruebas.
     fn reap_once(&self, now: Instant, idle: Duration)
     where
         W: 'static,
     {
         for slot in &self.slots {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let hit = slot.try_take_if(|w, last| now.duration_since(last) > idle && w.idle());
-                // `try_take_if` devuelve el trabajador por valor, así que el
-                // cerrojo del hueco ya está suelto aquí: el hilo de descarte no
-                // lo retiene y el barrido sigue con los demás huecos.
-                // Fuera del hilo del barrido: un Drop atascado de una fuente no
-                // puede impedir que se cosechen las demás. Con nombre y aviso:
-                // si el SO no puede crear el hilo, el trabajador se pierde y
-                // queremos verlo en el registro.
-                if let Some(w) = hit {
-                    if let Err(e) = std::thread::Builder::new()
-                        .name("reap-drop".to_owned())
-                        .spawn(move || drop(w))
-                    {
-                        eprintln!("yt-mpv: no se pudo lanzar el hilo de descarte: {e}");
-                    }
-                }
+            let sacado = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                slot.try_take_if(|w, last, sembrado| {
+                    // Sembrado = relevado sin poder sacarlo: da igual su
+                    // actividad, el sello ya lo invalida.
+                    sembrado || (now.duration_since(last) > idle && w.idle())
+                })
             }));
+            // Matar y encolar fuera del cerrojo del hueco, que `try_take_if` ya
+            // soltó: el hilo del barrido no bloquea a nadie.
+            if let Ok(Some((mut w, _))) = sacado {
+                w.begin_kill();
+                slot.encolar_muerte(w);
+            }
+        }
+        let _ = self.poll_dying();
+    }
+
+    /// Recoge los muertos de todos los huecos. Devuelve cuántos quedan vivos.
+    fn poll_dying(&self) -> usize
+    where
+        W: 'static,
+    {
+        self.slots.iter().map(|s| s.poll_dying()).sum()
+    }
+
+    /// Espera a que terminen los trabajadores en muerte. Devuelve cuántos
+    /// quedan (0 = todos recogidos) para poder avisar al salir.
+    pub(crate) fn drain_dying(&self, tope: Duration) -> usize
+    where
+        W: 'static,
+    {
+        let fin = Instant::now() + tope;
+        loop {
+            let vivos = self.poll_dying();
+            if vivos == 0 || Instant::now() >= fin {
+                return vivos;
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
     /// Cierra: nada nuevo arranca y los huecos libres se vacían. Devuelve
     /// cuántos quedaron ocupados (los cubre el barrido de salida).
     /// Cierre definitivo (salida): corta arranques y retira los ayudantes.
-    pub(crate) fn close_all(&self) -> usize {
+    pub(crate) fn close_all(&self) -> usize
+    where
+        W: 'static,
+    {
         self.closing.store(true, Ordering::SeqCst);
         self.retire_all()
     }
 
     /// Retira los ayudantes de ESTA fuente sin tocar `closing` (relevos).
-    pub(crate) fn retire_all(&self) -> usize {
-        self.slots
+    pub(crate) fn retire_all(&self) -> usize
+    where
+        W: 'static,
+    {
+        let pendientes: usize = self
+            .slots
             .iter()
             .map(|s| match s.retire() {
                 false => 0,
                 true => usize::from(s.is_some_any()),
             })
-            .sum()
+            .sum();
+        let _ = self.poll_dying();
+        pendientes
     }
 }
 
@@ -348,12 +431,19 @@ pub(crate) fn start_reaper<W: Reapable + 'static>(
 ) {
     static REAPER: Once = Once::new();
     REAPER.call_once(|| {
-        std::thread::spawn(move || loop {
-            std::thread::sleep(tick);
-            if !rt.closing() {
-                rt.reap_once(rt.now(), idle);
-            }
-        });
+        // Con nombre: si el SO no puede crear el hilo, el barrido no existe y
+        // queremos verlo en el registro en vez de perderlo en silencio.
+        let hilo = std::thread::Builder::new()
+            .name("reap".to_owned())
+            .spawn(move || loop {
+                std::thread::sleep(tick);
+                if !rt.closing() {
+                    rt.reap_once(rt.now(), idle);
+                }
+            });
+        if let Err(e) = hilo {
+            eprintln!("yt-mpv: no se pudo lanzar el barrido: {e}");
+        }
     });
 }
 
@@ -378,6 +468,22 @@ impl Reapable for crate::ytdlp::Worker {
     fn jar_path(&self) -> Option<&std::path::Path> {
         self.jar_of()
     }
+    fn begin_kill(&mut self) {
+        // Sólo la señal: esperar aquí retendría al que llama.
+        crate::proc::signal(self.grupo(), libc::SIGKILL);
+    }
+    fn gone(&mut self) -> bool {
+        match self.hijo_mut().try_wait() {
+            Ok(None) => false,
+            // Cosechado: se olvida el grupo para que el `kill` del `Drop` no
+            // dispare a un pgid que ya puede estar reutilizado.
+            Ok(Some(_)) => {
+                crate::proc::forget(self.grupo());
+                true
+            }
+            Err(_) => true, // ECHILD y similares: no hay a quién esperar
+        }
+    }
 }
 
 #[cfg(test)]
@@ -389,6 +495,9 @@ mod tests {
     struct Fake {
         idle: bool,
         jar: Option<std::path::PathBuf>,
+        /// `false` simula un proceso que no muere.
+        muere: bool,
+        matado: bool,
     }
 
     impl Reapable for Fake {
@@ -398,6 +507,12 @@ mod tests {
         fn jar_path(&self) -> Option<&std::path::Path> {
             self.jar.as_deref()
         }
+        fn begin_kill(&mut self) {
+            self.matado = true;
+        }
+        fn gone(&mut self) -> bool {
+            self.muere
+        }
     }
 
     fn rt() -> Runtime<Fake> {
@@ -405,7 +520,12 @@ mod tests {
     }
 
     fn fake(idle: bool) -> Fake {
-        Fake { idle, jar: None }
+        Fake {
+            idle,
+            jar: None,
+            muere: true,
+            matado: false,
+        }
     }
 
     #[test]
@@ -446,6 +566,8 @@ mod tests {
             Ok::<_, RtError>(Fake {
                 idle: true,
                 jar: j.map(|p| p.to_path_buf()),
+                muere: true,
+                matado: false,
             })
         };
         let a = std::path::Path::new("/tmp/a.jar");
@@ -508,6 +630,77 @@ mod tests {
         .unwrap();
         rt.reap_once(t0 + Duration::from_secs(9999), Duration::from_secs(1));
         assert!(slot.is_some());
+    }
+
+    #[test]
+    fn el_relevo_mata_y_encola_sin_bloquear() {
+        let rt = rt();
+        let slot = rt.slot(SourceId::Primary);
+        slot.with(
+            &rt.closing,
+            Instant::now(),
+            None,
+            |_| Ok::<_, RtError>(fake(true)),
+            |_| Cycle::Clean(()),
+        )
+        .unwrap();
+        assert!(
+            !slot.retire(),
+            "con el cerrojo libre el relevo se lleva el par"
+        );
+        assert!(slot.state.try_lock().unwrap().worker.is_none());
+        assert_eq!(
+            rt.slots[0].dying.lock().unwrap().len(),
+            1,
+            "no se encoló el muerto"
+        );
+        assert_eq!(rt.drain_dying(Duration::from_millis(200)), 0);
+        assert!(rt.slots[0].dying.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn sembrado_se_cosecha_aunque_este_recien_usado() {
+        let rt = rt();
+        let slot = rt.slot(SourceId::Primary);
+        slot.with(
+            &rt.closing,
+            Instant::now(),
+            None,
+            |_| Ok::<_, RtError>(fake(true)),
+            |_| Cycle::Clean(()),
+        )
+        .unwrap();
+        {
+            // Cerrojo tomado a mano: simula una petición en curso, así que el
+            // relevo no puede sacarlo y lo deja sembrado.
+            let g = slot.state.try_lock().unwrap();
+            assert!(slot.retire(), "el relevo debió encontrar el cerrojo tomado");
+            drop(g);
+        }
+        assert!(slot.is_some());
+        // Umbral enorme: por inactividad NO caería; sólo el sello lo delata.
+        rt.reap_once(Instant::now(), Duration::from_secs(9999));
+        assert!(
+            !slot.is_some(),
+            "un sembrado debe caer aunque esté recién usado"
+        );
+        assert!(
+            rt.slots[0].dying.lock().unwrap().is_empty(),
+            "no se recogió el muerto"
+        );
+    }
+
+    #[test]
+    fn el_drenaje_cuenta_los_que_no_mueren() {
+        let rt = rt();
+        rt.slots[0].encolar_muerte(Fake {
+            muere: false,
+            ..fake(true)
+        });
+        assert_eq!(rt.drain_dying(Duration::from_millis(50)), 1);
+        rt.slots[0].encolar_muerte(fake(true));
+        // El nuevo muere enseguida; el terco se queda y se cuenta.
+        assert_eq!(rt.drain_dying(Duration::from_millis(50)), 1);
     }
 
     #[test]
