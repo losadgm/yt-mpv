@@ -123,15 +123,22 @@ pub enum Availability {
     NeedsSignIn,
 }
 
-/// Capacidades de una fuente. Máscara de bits: barato de copiar y de comparar.
+/// Capacidades de una fuente. Dos máscaras: lo que ofrece y lo que exige
+/// cuenta (que es del par fuente/capacidad, no una propiedad global).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Caps(u32);
+pub struct Caps {
+    ofrecidas: u32,
+    con_sesion: u32,
+}
 
 impl Caps {
     /// Sin capacidades (fuente de sólo lectura, por ejemplo).
-    pub const NONE: Caps = Caps(0);
+    pub const NONE: Caps = Caps {
+        ofrecidas: 0,
+        con_sesion: 0,
+    };
 
-    /// Compone una máscara a partir de una lista (en `const`).
+    /// Compone la máscara de lo que la fuente ofrece (en `const`).
     pub const fn of(caps: &[Cap]) -> Caps {
         let mut bits = 0;
         let mut i = 0;
@@ -139,38 +146,48 @@ impl Caps {
             bits |= bits_of(caps[i]);
             i += 1;
         }
-        Caps(bits)
+        Caps {
+            ofrecidas: bits,
+            con_sesion: 0,
+        }
+    }
+
+    /// Marca cuáles de ésas exigen cuenta iniciada en ESTA fuente.
+    pub const fn con_sesion(self, caps: &[Cap]) -> Caps {
+        let mut bits = 0;
+        let mut i = 0;
+        while i < caps.len() {
+            bits |= bits_of(caps[i]);
+            i += 1;
+        }
+        Caps {
+            ofrecidas: self.ofrecidas,
+            con_sesion: bits,
+        }
     }
 
     /// ¿La fuente declara la capacidad? No mira la cuenta: para eso,
-    /// [`Caps::availability`].
+    /// [`availability`].
     pub const fn has(self, cap: Cap) -> bool {
-        self.0 & bits_of(cap) != 0
-    }
-
-    /// ¿Se puede usar AHORA?
-    pub fn availability(self, cap: Cap, session: Session) -> Availability {
-        if !self.has(cap) {
-            return Availability::No;
-        }
-        if cap.needs_session() {
-            return match session {
-                Session::ConSesion => Availability::Si,
-                // Sin sesión: si se puede iniciar, eso es lo que falta.
-                Session::SinSesion if self.has(Cap::SignIn) => Availability::NeedsSignIn,
-                Session::SinSesion | Session::SinCuentas => Availability::No,
-            };
-        }
-        Availability::Si
+        self.ofrecidas & bits_of(cap) != 0
     }
 }
 
-impl Cap {
-    /// ¿Depende de la cuenta? (Las suscripciones son de la cuenta: sin sesión
-    /// no hay nada que listar.)
-    pub const fn needs_session(self) -> bool {
-        matches!(self, Cap::Subscriptions)
+/// ¿Se puede usar AHORA? Contrato: `No` es vinculante (no se intenta);
+/// `NeedsSignIn` sólo dice que falta sesión; `Si` permite intentarlo.
+pub fn availability(caps: Caps, cap: Cap, session: Session) -> Availability {
+    if !caps.has(cap) {
+        return Availability::No;
     }
+    if caps.con_sesion & bits_of(cap) != 0 {
+        return match session {
+            Session::ConSesion => Availability::Si,
+            // Sin sesión: si se puede iniciar, eso es lo que falta.
+            Session::SinSesion if caps.has(Cap::SignIn) => Availability::NeedsSignIn,
+            Session::SinSesion | Session::SinCuentas => Availability::No,
+        };
+    }
+    Availability::Si
 }
 
 const fn bits_of(cap: Cap) -> u32 {
@@ -236,29 +253,42 @@ mod tests {
 
     #[test]
     fn las_suscripciones_exigen_sesion() {
+        let completa = COMPLETA.con_sesion(&[Cap::Subscriptions]);
         // La fuente las tiene y deja iniciar sesión, pero no hay sesión.
         assert_eq!(
-            COMPLETA.availability(Cap::Subscriptions, Session::SinSesion),
+            availability(completa, Cap::Subscriptions, Session::SinSesion),
             Availability::NeedsSignIn
         );
         assert_eq!(
-            COMPLETA.availability(Cap::Subscriptions, Session::ConSesion),
+            availability(completa, Cap::Subscriptions, Session::ConSesion),
             Availability::Si
         );
         // Fuente sin cuentas: nunca.
-        let sin_cuentas = Caps::of(&[Cap::Search, Cap::Subscriptions]);
         assert_eq!(
-            sin_cuentas.availability(Cap::Subscriptions, Session::SinCuentas),
+            availability(completa, Cap::Subscriptions, Session::SinCuentas),
             Availability::No
         );
-        // Lo que no depende de la cuenta no se degrada.
+        // Lo que no exige sesión en ESTA fuente no se degrada.
         assert_eq!(
-            COMPLETA.availability(Cap::Watch, Session::SinSesion),
+            availability(completa, Cap::Watch, Session::SinSesion),
             Availability::Si
         );
         // Lo que la fuente no tiene: no.
         assert_eq!(
-            Caps::NONE.availability(Cap::Watch, Session::ConSesion),
+            availability(Caps::NONE, Cap::Watch, Session::ConSesion),
+            Availability::No
+        );
+        // Sin poder iniciar sesión, tampoco: no hay cómo resolverlo.
+        let sin_cuenta = COMPLETA.con_sesion(&[Cap::Subscriptions]);
+        assert_eq!(
+            availability(
+                Caps {
+                    ofrecidas: sin_cuenta.ofrecidas & !bits_of(Cap::SignIn),
+                    con_sesion: sin_cuenta.con_sesion,
+                },
+                Cap::Subscriptions,
+                Session::SinSesion
+            ),
             Availability::No
         );
     }

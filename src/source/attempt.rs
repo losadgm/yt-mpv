@@ -1,15 +1,23 @@
 //! Intento entre fuentes: probar en orden hasta que una sepa.
 //!
+//! Sólo vale para CONSULTAS SIN ESTADO: la primera página de una búsqueda. Un
+//! token de continuación, un id o un `ContentId` son de una fuente concreta y
+//! no se pueden pedir a otra.
+//!
 //! Regla del bucle: NO se toman cerrojos de dos fuentes a la vez. Cada
-//! candidato adquiere los suyos dentro de su llamada y los suelta al volver,
-//! así que el orden de cerrojos de una fuente no se cruza con el de otra.
+//! candidato adquiere los suyos dentro de su llamada y los suelta al volver.
 //!
 //! El orden es determinista: primero la fuente en curso, después las demás que
-//! declaren la capacidad, en orden de `SourceId::ALL`.
+//! declaren la capacidad, en orden de `SourceId::ALL`. La fuente de prueba no
+//! es candidata si no es la actual: en depuración no debe colarse en resultados
+//! reales.
+
+use std::time::Instant;
 
 use crate::fail::Fail;
 use crate::ids::SourceId;
-use crate::source::cap::{Availability, Cap};
+use crate::source::adapter::Source;
+use crate::source::cap::{availability, Availability, Cap};
 use crate::source::reg;
 
 /// Qué hacer al fallar un candidato.
@@ -22,7 +30,7 @@ pub enum Verdict {
 }
 
 /// El fallo, para el intento. Lo que no depende de la fuente corta; lo que es
-/// de la fuente o de la cuenta deja seguir. El contenido concreto (`Private`,
+/// de la fuente o de su cuenta deja seguir. El contenido concreto (`Private`,
 /// `MembersOnly`, `AgeRestricted`) corta: ese vídeo está donde está.
 pub fn verdict(f: &Fail) -> Verdict {
     match f {
@@ -49,45 +57,106 @@ pub fn verdict(f: &Fail) -> Verdict {
     }
 }
 
-/// Fuentes que pueden atender la capacidad, en orden: la actual primero.
-pub fn orden(cap: Cap, actual: SourceId) -> Vec<&'static dyn crate::source::adapter::Source> {
+/// Respuesta con quién la dio y qué candidatos se descartaron por el camino.
+#[derive(Debug)]
+pub struct Answer<T> {
+    /// Fuente que respondió.
+    pub source: SourceId,
+    pub value: T,
+    /// Candidatos saltados, en orden, con su motivo.
+    pub skipped: Vec<(SourceId, Fail)>,
+}
+
+/// ¿Es la fuente de prueba? (Fuera de depuración no existe.)
+fn es_prueba(id: SourceId) -> bool {
+    #[cfg(debug_assertions)]
+    {
+        id == SourceId::Fixture
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = id;
+        false
+    }
+}
+
+/// Fuentes que pueden atender la capacidad, en orden: la actual primero. La de
+/// prueba sólo entra si es la actual.
+pub fn orden(cap: Cap, actual: SourceId) -> Vec<&'static dyn Source> {
+    let vale =
+        |s: &'static dyn Source| availability(s.caps(), cap, s.session()) == Availability::Si;
+    if es_prueba(actual) {
+        return vec![reg::get(actual)];
+    }
     let mut lista: Vec<_> = SourceId::ALL
         .iter()
         .copied()
-        .filter(|id| *id != actual)
+        .filter(|id| *id != actual && !es_prueba(*id))
         .map(reg::get)
-        .filter(|s| s.availability(cap) == Availability::Si)
+        .filter(|s| vale(*s))
         .collect();
-    if reg::get(actual).availability(cap) == Availability::Si {
-        lista.insert(0, reg::get(actual));
+    let aqui = reg::get(actual);
+    if vale(aqui) {
+        lista.insert(0, aqui);
     }
     lista
 }
 
-/// Prueba los candidatos en orden y se queda con el primer éxito.
+/// Prueba los candidatos en orden y se queda con el primer éxito. `cancelled`
+/// se consulta entre candidatos; `deadline` acota la espera total (una vez
+/// gastada no se empieza otro candidato). Devuelve el PRIMER fallo, no el
+/// último: el de la fuente principal no debe quedar tapado.
 pub fn intenta<T>(
     cap: Cap,
     actual: SourceId,
-    mut f: impl FnMut(&'static dyn crate::source::adapter::Source) -> Result<T, Fail>,
-) -> Result<T, Fail> {
-    let mut ultimo = Fail::NotSupported(cap);
+    cancelled: impl Fn() -> bool,
+    deadline: Instant,
+    mut f: impl FnMut(&'static dyn Source, Instant) -> Result<T, Fail>,
+) -> Result<Answer<T>, Fail> {
+    let mut skipped: Vec<(SourceId, Fail)> = Vec::new();
+    let mut falta_sesion = false;
     for fuente in orden(cap, actual) {
-        match f(fuente) {
-            Ok(v) => return Ok(v),
+        if cancelled() {
+            return Err(Fail::Cancelled);
+        }
+        if availability(fuente.caps(), cap, fuente.session()) == Availability::NeedsSignIn {
+            falta_sesion = true;
+            continue;
+        }
+        if !skipped.is_empty() && Instant::now() >= deadline {
+            break;
+        }
+        match f(fuente, deadline) {
+            Ok(value) => {
+                return Ok(Answer {
+                    source: fuente.id(),
+                    value,
+                    skipped,
+                })
+            }
             Err(e) => {
                 if verdict(&e) == Verdict::Cortar {
                     return Err(e);
                 }
-                ultimo = e;
+                skipped.push((fuente.id(), e));
             }
         }
     }
-    Err(ultimo)
+    Err(match skipped.into_iter().next() {
+        Some((_, primero)) => primero,
+        None if falta_sesion => Fail::SignIn,
+        None => Fail::NotSupported(cap),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    fn lejos() -> Instant {
+        Instant::now() + Duration::from_secs(30)
+    }
 
     #[test]
     fn el_contenido_corta_y_el_estado_sigue() {
@@ -104,18 +173,73 @@ mod tests {
     fn el_orden_empieza_por_la_fuente_en_curso() {
         let unica = SourceId::V1;
         let lista = orden(Cap::Search, unica);
-        // La actual va PRIMERO aunque en `ALL` vaya detrás.
+        // La actual va PRIMERO y no se repite.
         assert_eq!(lista[0].id(), unica);
-        // Y no se repite.
-        assert_eq!(lista.len(), SourceId::ALL.len());
         assert_eq!(lista.iter().filter(|s| s.id() == unica).count(), 1);
     }
 
     #[test]
-    fn sin_candidatos_devuelve_not_supported() {
-        let r: Result<(), Fail> = intenta(Cap::Downloads, SourceId::V1, |_| Ok(()));
-        assert!(r.is_ok());
-        let r: Result<(), Fail> = intenta(Cap::Downloads, SourceId::V1, |_| Err(Fail::TimedOut));
-        assert_eq!(r, Err(Fail::TimedOut));
+    fn la_fuente_de_prueba_no_es_candidata_si_no_es_la_actual() {
+        let con_v1 = orden(Cap::Search, SourceId::V1);
+        assert!(con_v1.iter().all(|s| !es_prueba(s.id())));
+        let en_prueba = orden(Cap::Search, SourceId::Fixture);
+        assert_eq!(en_prueba.len(), 1);
+        assert_eq!(en_prueba[0].id(), SourceId::Fixture);
+    }
+
+    #[test]
+    fn devuelve_el_primer_fallo_no_el_ultimo() {
+        let r: Result<Answer<u8>, Fail> = intenta(
+            Cap::Search,
+            SourceId::V1,
+            || false,
+            lejos(),
+            |_, _| Err(Fail::TimedOut),
+        );
+        assert_eq!(r.err(), Some(Fail::TimedOut));
+    }
+
+    #[test]
+    fn la_cancelacion_corta_el_bucle() {
+        let mut llamadas = 0;
+        let r: Result<Answer<u8>, Fail> = intenta(
+            Cap::Search,
+            SourceId::V1,
+            || true,
+            lejos(),
+            |_, _| {
+                llamadas += 1;
+                Ok(1)
+            },
+        );
+        assert_eq!(r.err(), Some(Fail::Cancelled));
+        assert_eq!(llamadas, 0);
+    }
+
+    #[test]
+    fn el_exito_lleva_quien_respondio() {
+        let r = intenta(
+            Cap::Search,
+            SourceId::V1,
+            || false,
+            lejos(),
+            |s, _| Ok(s.id()),
+        )
+        .unwrap();
+        assert_eq!(r.source, SourceId::V1);
+        assert!(r.skipped.is_empty());
+    }
+
+    #[test]
+    fn el_plazo_gastado_corta_sin_colgarse() {
+        let ya = Instant::now();
+        let r: Result<Answer<u8>, Fail> = intenta(
+            Cap::Search,
+            SourceId::V1,
+            || false,
+            ya,
+            |_, _| Err(Fail::TimedOut),
+        );
+        assert!(r.is_err());
     }
 }

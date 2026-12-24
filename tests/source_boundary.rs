@@ -13,7 +13,7 @@ use std::path::Path;
 const LIMITE: &[(&str, usize)] = &[
     ("src/account.rs", 3),
     ("src/library.rs", 1),
-    ("src/main.rs", 5),
+    ("src/main.rs", 1),
     ("src/nav.rs", 4),
     ("src/preview.rs", 3),
     ("src/sidebar.rs", 1),
@@ -36,6 +36,31 @@ fn la_pantalla_no_llama_mas_de_lo_congelado() {
         }
     }
     assert!(sobran.is_empty(), "llamadas de más: {sobran:?}");
+}
+
+/// Ficheros de interfaz: no deben nombrar la fuente concreta.
+const INTERFAZ: &[&str] = &[
+    "src/nav.rs",
+    "src/main.rs",
+    "src/sidebar.rs",
+    "src/library.rs",
+    "src/preview.rs",
+    "src/thumbs.rs",
+];
+
+#[test]
+fn la_interfaz_no_nombra_la_fuente_concreta() {
+    // `SourceId::default()` sí; `SourceId::V1` en un fichero de interfaz es la
+    // misma atadura que la llamada directa, pero con el contador limpio.
+    let mut culpables = Vec::new();
+    for ruta in INTERFAZ {
+        let texto = fs::read_to_string(Path::new(ruta)).expect("falta el fichero");
+        let n = texto.matches("SourceId::V1").count();
+        if n > 0 {
+            culpables.push(format!("{ruta}: {n}"));
+        }
+    }
+    assert!(culpables.is_empty(), "nombran la fuente: {culpables:?}");
 }
 
 #[test]

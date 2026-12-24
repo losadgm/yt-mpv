@@ -353,6 +353,9 @@ enum LoadState {
 pub struct Entry {
     /// Fuente de la que es la página (y de la que se pedirán sus datos).
     source: crate::ids::SourceId,
+    /// Petición global con la que se cargó: una respuesta de otra petición no
+    /// vale aunque coincida la generación de la lista.
+    peticion: u64,
     route: Route,
     tab: usize,
     list: CardList,
@@ -394,6 +397,7 @@ impl Nav {
         self.entries.truncate(self.index + 1);
         self.entries.push(Entry {
             source,
+            peticion: 0,
             route,
             tab,
             list: CardList::new(),
@@ -845,10 +849,14 @@ impl State {
     // --- Carga de páginas -----------------------------------------------------
 
     fn load_entry(self: &Rc<Self>) {
+        // Carga nueva: la anterior queda cancelada (el intento entre fuentes lo
+        // mira entre candidato y candidato).
+        let marca = self.cancela.fetch_add(1, Ordering::SeqCst);
         let (route, tab, gen, params, query) = {
             let mut nav = self.nav.borrow_mut();
             let Some(e) = nav.current_mut() else { return };
             let gen = e.list.restart();
+            e.peticion = marca;
             e.state = LoadState::Loading;
             e.continuation = None;
             (
@@ -862,10 +870,11 @@ impl State {
         self.show_entry();
         self.app().set_browse_scroll(0.0);
         let s = self.src_aqui();
+        let cancela = self.cancela.clone();
 
         let spawn = |endpoint: Endpoint, f: Box<dyn FnOnce() -> Result<Page, String> + Send>| {
             background(f, move |st, result| {
-                st.apply_page(gen, result, endpoint, false)
+                st.apply_page(gen, marca, result, endpoint, false)
             });
         };
         match route {
@@ -879,7 +888,7 @@ impl State {
                     Endpoint::Feed,
                     Box::new(|| s.feed("FEsubscriptions").map_err(por_texto)),
                 ),
-                HomeSource::Subscriptions => self.load_subscriptions(gen),
+                HomeSource::Subscriptions => self.load_subscriptions(gen, marca),
                 HomeSource::History => {
                     let items = crate::history::snapshot()
                         .iter()
@@ -887,6 +896,7 @@ impl State {
                         .collect();
                     self.apply_page(
                         gen,
+                        marca,
                         Ok(Page {
                             items,
                             ..Default::default()
@@ -905,6 +915,7 @@ impl State {
                     );
                     self.apply_page(
                         gen,
+                        marca,
                         Ok(Page {
                             items,
                             ..Default::default()
@@ -930,12 +941,26 @@ impl State {
                 spawn(
                     Endpoint::Search,
                     Box::new(move || {
-                        let aqui = s.id();
+                        let cancela = cancela.clone();
                         crate::source::attempt::intenta(
                             crate::source::cap::Cap::Search,
-                            aqui,
-                            |a| a.search(&q, filter),
+                            s.id(),
+                            || cancela.load(Ordering::SeqCst) != marca,
+                            Instant::now() + Duration::from_secs(12),
+                            |a, _plazo| a.search(&q, filter),
                         )
+                        // La fuente que respondió manda: se sella en la página
+                        // y la entrada la adopta al aplicarla.
+                        .map(|r| {
+                            if !r.skipped.is_empty() {
+                                let saltadas: Vec<_> =
+                                    r.skipped.iter().map(|(id, f)| (id.key(), f)).collect();
+                                crate::dbg_log(&format!("busqueda: saltadas {saltadas:?}"));
+                            }
+                            let mut p = r.value;
+                            p.source = r.source;
+                            p
+                        })
                         .map_err(por_texto)
                     }),
                 );
@@ -971,12 +996,21 @@ impl State {
     fn apply_page(
         self: &Rc<Self>,
         gen: u64,
+        peticion: u64,
         mut result: Result<Page, String>,
         endpoint: Endpoint,
         append: bool,
     ) {
         self.trim_soon();
-        if self.nav.borrow_mut().by_gen(gen).is_none() {
+        // Vale sólo la respuesta de ESTA petición: la generación de la lista
+        // se repite entre listas y una respuesta vieja caería en otra página.
+        let vale = {
+            let nav = self.nav.borrow();
+            nav.entries
+                .iter()
+                .any(|e| e.list.gen == gen && e.peticion == peticion)
+        };
+        if !vale {
             return;
         }
         // Las suscripciones de la cuenta traen también la lista de canales.
@@ -991,9 +1025,20 @@ impl State {
             let Some((e, current)) = nav.by_gen(gen) else {
                 return;
             };
+            if e.peticion != peticion {
+                return;
+            }
             e.list.loading_more = false;
             match result {
                 Ok(page) => {
+                    // Si respondió otra fuente (intento entre fuentes), la
+                    // página pasa a ser suya: al volver aquí se sigue en ella.
+                    if page.source != e.source {
+                        e.source = page.source;
+                        if current {
+                            self.source.set(page.source);
+                        }
+                    }
                     if !append {
                         // Las pestañas del inicio son las de la app, aunque la
                         // página sea un canal de YouTube (Música, Noticias…).
@@ -1074,7 +1119,7 @@ impl State {
     }
 
     pub fn browse_load_more(self: &Rc<Self>) {
-        let (gen, endpoint, token) = {
+        let (gen, peticion, endpoint, token) = {
             let mut nav = self.nav.borrow_mut();
             let Some(e) = nav.current_mut() else { return };
             if e.list.loading_more || e.state != LoadState::Ready {
@@ -1084,13 +1129,13 @@ impl State {
                 return;
             };
             e.list.loading_more = true;
-            (e.list.gen, endpoint, token)
+            (e.list.gen, e.peticion, endpoint, token)
         };
         self.app().set_browse_loading_more(true);
         let s = self.src_aqui();
         background(
             move || s.continuation(endpoint, &token).map_err(por_texto),
-            move |st, result| st.apply_page(gen, result, endpoint, true),
+            move |st, result| st.apply_page(gen, peticion, result, endpoint, true),
         );
     }
 
@@ -1187,7 +1232,7 @@ impl State {
         self.load_entry();
     }
 
-    fn load_subscriptions(self: &Rc<Self>, gen: u64) {
+    fn load_subscriptions(self: &Rc<Self>, gen: u64, marca: u64) {
         let subs = self.config.borrow().subscriptions.clone();
         let cached = self
             .subs_cache
@@ -1198,6 +1243,7 @@ impl State {
         if let Some(items) = cached.or_else(|| subs.is_empty().then(Vec::new)) {
             self.apply_page(
                 gen,
+                marca,
                 Ok(Page {
                     items,
                     ..Default::default()
@@ -1246,7 +1292,7 @@ impl State {
             if let Ok(p) = &result {
                 *st.subs_cache.borrow_mut() = Some((Instant::now(), p.items.clone()));
             }
-            st.apply_page(gen, result, Endpoint::Browse, false);
+            st.apply_page(gen, marca, result, Endpoint::Browse, false);
         });
     }
 
@@ -1256,6 +1302,7 @@ impl State {
         // El elemento manda: las acciones siguientes van a SU fuente. La
         // página que se abra ya se lleva la fuente consigo (ver `open_page`).
         self.source.set(item.source);
+        self.tools.borrow_mut().source = item.source;
         match item.kind {
             Kind::Video => self.open_video(&item.id, Some(&item)),
             Kind::Short => self.open_short(item, Vec::new()),

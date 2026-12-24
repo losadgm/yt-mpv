@@ -50,6 +50,7 @@ impl Source for V1 {
             Cap::Downloads,
             Cap::Subscriptions,
         ])
+        .con_sesion(&[Cap::Subscriptions])
     }
 
     fn session(&self) -> Session {

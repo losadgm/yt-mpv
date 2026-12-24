@@ -104,6 +104,7 @@ impl Source for Fixture {
             Cap::Downloads,
             Cap::Subscriptions,
         ])
+        .con_sesion(&[Cap::Subscriptions])
     }
 
     fn session(&self) -> Session {
@@ -256,6 +257,71 @@ impl Source for Fixture {
 mod tests {
     use super::*;
     use crate::source::cap::{Availability, Cap};
+
+    /// Contrato común a TODA fuente: lo que la interfaz puede dar por hecho.
+    /// Se aplica también a la fuente real (ver `la_fuente_real_cumple_el_contrato`).
+    fn contrato(s: &dyn Source) -> Result<(), String> {
+        let id = s.id();
+        if id != s.id() {
+            return Err("id inestable".into());
+        }
+        if s.name().is_empty() {
+            return Err("sin nombre".into());
+        }
+        let p = s
+            .feed("x")
+            .map_err(|f| format!("feed: {}", crate::fail::message_corto(&f)))?;
+        if p.source != id {
+            return Err("la página no lleva su fuente".into());
+        }
+        if p.items.is_empty() {
+            return Err("página vacía".into());
+        }
+        if let Some(i) = p.items.iter().find(|i| i.source != id) {
+            return Err(format!("elemento {} con fuente ajena", i.id));
+        }
+        let ids: std::collections::HashSet<_> = p.items.iter().map(|i| &i.id).collect();
+        if ids.len() != p.items.len() {
+            return Err("ids repetidos".into());
+        }
+        let w = s
+            .watch("v")
+            .map_err(|f| format!("watch: {}", crate::fail::message_corto(&f)))?;
+        if w.related.items.iter().any(|i| i.source != id) {
+            return Err("relacionados con fuente ajena".into());
+        }
+        // Lo que no declara tiene que contestar `No`.
+        for (cap, nombre) in [
+            (Cap::Shorts, "cortos"),
+            (Cap::Preview, "vista previa"),
+            (Cap::Downloads, "descargas"),
+        ] {
+            if s.caps().has(cap) {
+                continue;
+            }
+            if s.availability(cap) != Availability::No {
+                return Err(format!("{nombre} sin declararla no da `No`"));
+            }
+        }
+        // El error viaja y vuelve sin cambiar de clase.
+        let f = Fail::NotSupported(Cap::Downloads);
+        if Fail::from_code(&f.code()) != f {
+            return Err("el código del error no vuelve".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn la_fuente_de_prueba_cumple_el_contrato() {
+        contrato(&Fixture).unwrap();
+    }
+
+    /// La fuente real, contra la red (se salta sin conexión).
+    #[test]
+    #[ignore = "necesita red"]
+    fn la_fuente_real_cumple_el_contrato() {
+        contrato(&crate::source::v1::V1).unwrap();
+    }
 
     /// Recorre TODO el contrato contra la fuente de prueba: si se añade un
     /// método obligatorio y se deja sin implementar, esto no compila.

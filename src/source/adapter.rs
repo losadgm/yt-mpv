@@ -11,7 +11,7 @@
 use crate::account::Auth;
 use crate::fail::Fail;
 use crate::ids::{ContentId, SourceId};
-use crate::source::cap::{Availability, Cap, Caps, Session};
+use crate::source::cap::{availability, Availability, Cap, Caps, Session};
 use crate::youtube::{Endpoint, Page, SearchFilter, SubChannel, Target, Watch};
 
 pub trait Source: Send + Sync + 'static {
@@ -30,7 +30,7 @@ pub trait Source: Send + Sync + 'static {
 
     /// ¿Se puede usar esta acción AHORA?
     fn availability(&self, cap: Cap) -> Availability {
-        self.caps().availability(cap, self.session())
+        availability(self.caps(), cap, self.session())
     }
 
     // --- Sesión -------------------------------------------------------------

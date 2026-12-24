@@ -281,8 +281,11 @@ struct State {
     live_dvr: RefCell<Option<stream::Live>>,
     /// Cambia con cada apertura de un directo: sólo vale la última pedida.
     live_opening: Cell<u32>,
-    /// Fuente en la que se navega (la de la página abierta).
+    /// Fuente PREFERIDA para páginas nuevas (la de la página abierta manda,
+    /// ver `nav::current_source`).
     source: Cell<crate::ids::SourceId>,
+    /// Marca de la última petición de página: la anterior se da por cancelada.
+    cancela: std::sync::Arc<std::sync::atomic::AtomicU64>,
     shorts: RefCell<nav::ShortsQueue>,
     /// Alturas de las opciones de calidad del reproductor (ver `playback_format`).
     playback_heights: RefCell<Vec<i32>>,
@@ -594,7 +597,7 @@ impl State {
                 .filter(|_| !short && !live)
                 .and_then(|id| {
                     progress::resume(&crate::ids::ContentId {
-                        source: crate::ids::SourceId::V1,
+                        source: crate::ids::SourceId::default(),
                         id,
                     })
                 })
@@ -682,7 +685,7 @@ impl State {
         {
             progress::note(
                 &crate::ids::ContentId {
-                    source: crate::ids::SourceId::V1,
+                    source: crate::ids::SourceId::default(),
                     id,
                 },
                 app.get_position() as f64,
@@ -1938,7 +1941,7 @@ impl State {
                             st.resume_at
                                 .set(ytdlp::youtube_id(&url_for_play).and_then(|id| {
                                     progress::resume(&crate::ids::ContentId {
-                                        source: crate::ids::SourceId::V1,
+                                        source: crate::ids::SourceId::default(),
                                         id,
                                     })
                                 }));
@@ -2568,8 +2571,8 @@ impl State {
         // Las mismas conexiones a la sesión por código (el composition root
         // las conoce; este método corre fuera del hilo de la interfaz).
         let hooks = ytdlp::ToolHooks {
-            code_session: youtube::code_session,
-            code_bearer: youtube::code_bearer,
+            code_session: |id| crate::source::reg::get(id).code_session(),
+            code_bearer: |id| crate::source::reg::get(id).code_bearer(),
         };
         background(
             move || (work(), ytdlp::detect_tools(&None, hooks)),
@@ -3447,8 +3450,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut tools = ytdlp::detect_tools(
         &config.ytdlp_cache,
         ytdlp::ToolHooks {
-            code_session: youtube::code_session,
-            code_bearer: youtube::code_bearer,
+            code_session: |id| crate::source::reg::get(id).code_session(),
+            code_bearer: |id| crate::source::reg::get(id).code_bearer(),
         },
     );
     tools.antibot = potoken::files().filter(|_| config.antibot);
@@ -3537,6 +3540,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         live_dvr: RefCell::new(None),
         live_opening: Cell::new(0),
         source: Cell::new(fuente_inicial),
+        cancela: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         shorts: RefCell::default(),
         playback_heights: RefCell::new(vec![config.playback_height]),
         video_height: Cell::new(0),

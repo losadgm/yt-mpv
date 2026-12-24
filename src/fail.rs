@@ -162,6 +162,11 @@ pub fn texto(f: &Fail) -> String {
     message(f, &MsgCx::default())
 }
 
+/// Texto corto sin contexto, para mensajes de diagnóstico y pruebas.
+pub fn message_corto(f: &Fail) -> String {
+    texto(f)
+}
+
 /// Mensaje para el usuario. ÚNICO punto que traduce errores.
 pub fn message(f: &Fail, cx: &MsgCx) -> String {
     match f {

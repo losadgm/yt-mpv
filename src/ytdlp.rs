@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 
 use crate::i18n::{n, tr};
+use crate::ids::SourceId;
 use crate::util::home;
 
 // ---------------------------------------------------------------------------
@@ -29,9 +30,12 @@ pub struct Tools {
     pub ytdlp_outdated: Option<String>,
     pub ffmpeg: bool,
     /// Sesión de cuenta por código, inyectada desde el composition root (aquí
-    /// no se depende del módulo de la fuente).
-    pub(crate) code_session: Option<fn() -> bool>,
-    pub(crate) code_bearer: Option<fn() -> Option<String>>,
+    /// no se depende del módulo de la fuente). Se le pasa la fuente: cada una
+    /// tiene su sesión.
+    pub(crate) code_session: Option<fn(SourceId) -> bool>,
+    pub(crate) code_bearer: Option<fn(SourceId) -> Option<String>>,
+    /// Fuente a la que se refieren estas herramientas.
+    pub source: SourceId,
     /// QuickJS que trae el paquete, para los vídeos que YouTube no da sin
     /// resolver sus retos de JavaScript (ver `JsMode`).
     pub qjs: Option<PathBuf>,
@@ -140,6 +144,7 @@ pub fn detect_tools(cache: &VersionCache, hooks: ToolHooks) -> Tools {
         antibot: None,
         code_session: Some(hooks.code_session),
         code_bearer: Some(hooks.code_bearer),
+        source: SourceId::default(),
     }
 }
 
@@ -147,8 +152,8 @@ pub fn detect_tools(cache: &VersionCache, hooks: ToolHooks) -> Tools {
 /// root para que este módulo no dependa del de la fuente.
 #[derive(Clone, Copy)]
 pub struct ToolHooks {
-    pub code_session: fn() -> bool,
-    pub code_bearer: fn() -> Option<String>,
+    pub code_session: fn(SourceId) -> bool,
+    pub code_bearer: fn(SourceId) -> Option<String>,
 }
 
 impl Tools {
@@ -209,7 +214,7 @@ impl Tools {
 
     /// Si hay una cuenta con la que reintentar (cookies o sesión por código).
     fn has_account(&self) -> bool {
-        self.cookies.is_some() || self.code_session.is_some_and(|f| f())
+        self.cookies.is_some() || self.code_session.is_some_and(|f| f(self.source))
     }
 
     /// Permiso de la sesión por código si `mode` usa la cuenta y no hay
@@ -219,7 +224,7 @@ impl Tools {
         (mode == Mode::Account && self.cookies.is_none())
             .then_some(self.code_bearer)
             .flatten()
-            .and_then(|f| f())
+            .and_then(|f| f(self.source))
     }
 
     /// Siguiente modo a probar tras fallar con `mode` (None: no hay arreglo).
@@ -3163,8 +3168,8 @@ mod tests {
         let tools = detect_tools(
             &None,
             ToolHooks {
-                code_session: || false,
-                code_bearer: || None,
+                code_session: |_| false,
+                code_bearer: |_| None,
             },
         );
         eprintln!("yt-dlp {:?} · QuickJS {:?}", tools.ytdlp_version, tools.qjs);
@@ -3185,8 +3190,8 @@ mod tests {
         let tools = detect_tools(
             &None,
             ToolHooks {
-                code_session: || false,
-                code_bearer: || None,
+                code_session: |_| false,
+                code_bearer: |_| None,
             },
         );
         assert!(tools.ytdlp.is_some(), "yt-dlp no encontrado");
@@ -3251,8 +3256,8 @@ mod tests {
         let tools = detect_tools(
             &None,
             ToolHooks {
-                code_session: || false,
-                code_bearer: || None,
+                code_session: |_| false,
+                code_bearer: |_| None,
             },
         );
         let url = std::env::var("YTMPV_TEST_URL")
