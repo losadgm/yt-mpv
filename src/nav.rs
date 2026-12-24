@@ -1442,7 +1442,9 @@ impl State {
     ) {
         if self.current_route() != Some(Route::Watch(url.clone())) {
             self.leave_current();
-            let fuente = self.current_source();
+            // La fuente ya la fijó quien abre (el elemento manda, ver
+            // `open_item`); aquí se copia, no se hereda la de la página anterior.
+            let fuente = self.source.get();
             self.nav
                 .borrow_mut()
                 .push(Route::Watch(url.clone()), 0, fuente);
