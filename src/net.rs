@@ -180,7 +180,7 @@ mod tests {
         let oyente = TcpListener::bind("127.0.0.1:0").expect("bind");
         let puerto = oyente.local_addr().unwrap().port();
         let srv = std::thread::spawn(move || {
-            let (_, socket) = oyente.accept().expect("accept");
+            let (socket, _) = oyente.accept().expect("accept");
             // Acepta y calla: cayará por el timeout_recv_response.
             std::thread::sleep(Duration::from_secs(45));
             drop(socket);

@@ -25,6 +25,7 @@ mod source_rt;
 mod store;
 mod stream;
 mod thumbs;
+mod update;
 mod util;
 mod video;
 mod youtube;
@@ -35,6 +36,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -43,6 +45,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use config::Config;
 use nav::Route;
+use update::{Ask as Renew, GitHub, Hub, Told as Renewed};
 use ytdlp::{
     AudioFormat, Container, DlEvent, DownloadRequest, Mode, StreamKind, SubTrack, Tools, VideoInfo,
 };
@@ -328,6 +331,27 @@ struct State {
     video_error: Rc<RefCell<String>>,
     /// Copia descargada del vídeo abierto, si se está reproduciendo ésa.
     local: RefCell<Option<library::LocalFile>>,
+    updater: RefCell<Option<Updater>>,
+    update: Cell<Update>,
+    /// Texto de la opción del menú, sin traducir, y la versión que nombra.
+    update_text: RefCell<(&'static str, String)>,
+    /// Al cerrar, volver a abrir con la versión nueva.
+    restart: Cell<bool>,
+}
+
+/// Cómo se le pide algo al actualizador, y con qué se avisa en el escritorio.
+type Updater = (Sender<Renew>, Arc<dyn Hub>);
+
+const UPDATE_CHECK: &str = i18n::n("Buscar actualizaciones");
+
+/// En qué está la versión nueva: decide qué hace la opción del menú.
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Update {
+    #[default]
+    None,
+    Busy,
+    New,
+    Ready,
 }
 
 thread_local! {
@@ -2659,6 +2683,107 @@ impl State {
         );
     }
 
+    // --- Versiones nuevas -------------------------------------------------------
+
+    fn updates_ready(&self, updater: Sender<Renew>, hub: Arc<dyn Hub>) {
+        *self.updater.borrow_mut() = Some((updater, hub));
+        self.show_update(Update::None, UPDATE_CHECK, "");
+    }
+
+    fn show_update(&self, now: Update, text: &'static str, version: &str) {
+        self.update.set(now);
+        *self.update_text.borrow_mut() = (text, version.into());
+        self.app()
+            .set_update_pending(matches!(now, Update::New | Update::Ready));
+        self.write_update();
+    }
+
+    /// Escribe la opción del menú en el idioma de ahora.
+    fn write_update(&self) {
+        let (text, version) = &*self.update_text.borrow();
+        let text = i18n::fill(i18n::tr(text), &[version]);
+        self.app().set_update_text(text.into());
+    }
+
+    /// La opción del menú: mira si la hay, la instala o vuelve a abrir con ella.
+    fn renew(&self) {
+        let ask = match self.update.get() {
+            Update::Busy => return,
+            Update::None => Renew::Check,
+            Update::New => Renew::Install,
+            Update::Ready => {
+                self.restart.set(true);
+                self.stop_all();
+                let _ = slint::quit_event_loop();
+                return;
+            }
+        };
+        if let Some((updater, _)) = &*self.updater.borrow() {
+            let _ = updater.send(ask);
+        }
+    }
+
+    fn updated(&self, t: Renewed) {
+        match t {
+            Renewed::Checking => {
+                self.show_update(Update::Busy, i18n::n("Buscando actualizaciones…"), "");
+                self.toast(t!("Buscando actualizaciones…"));
+            }
+            Renewed::New { version, asked } => {
+                self.show_update(Update::New, i18n::n("Actualizar a la versión {}"), &version);
+                if asked {
+                    self.toast(t!(
+                        "Hay una versión nueva, la {}. Se instala desde el menú.",
+                        version
+                    ));
+                } else if let Some((_, hub)) = &*self.updater.borrow() {
+                    let install = || {
+                        on_ui(|st| {
+                            if st.update.get() == Update::New {
+                                st.renew();
+                            }
+                        });
+                    };
+                    hub.announce(&version, Box::new(install));
+                }
+            }
+            Renewed::Current => {
+                self.show_update(Update::None, UPDATE_CHECK, "");
+                self.toast(t!("Tienes la última versión."));
+            }
+            Renewed::Installing(version) => {
+                self.show_update(Update::Busy, i18n::n("Instalando la versión {}…"), &version);
+                self.toast(t!("Descargando la versión {}…", version));
+            }
+            Renewed::Ready(version) => {
+                self.show_update(
+                    Update::Ready,
+                    i18n::n("Reiniciar con la versión {}"),
+                    &version,
+                );
+                self.toast(t!(
+                    "Versión {} instalada. Se usará al volver a abrir; en el menú puedes reiniciar ya.",
+                    version
+                ));
+            }
+            Renewed::Failed(e) => {
+                self.show_update(Update::None, UPDATE_CHECK, "");
+                self.toast(e);
+            }
+        }
+    }
+
+    /// Antes de cerrar: guarda por dónde iba el vídeo y para lo que esté en marcha.
+    fn stop_all(&self) {
+        self.note_progress(true);
+        let _ = self.mpv.command(&["stop"]);
+        for e in self.entries.borrow().values() {
+            if let Some(p) = &e.process {
+                p.cancel();
+            }
+        }
+    }
+
     // --- Rendimiento ------------------------------------------------------------
 
     /// Modo ligero: elegido en el menú o, en automático, porque no hay
@@ -2724,6 +2849,7 @@ impl State {
         self.config.borrow().save();
         self.subs_cache.take();
         self.setup_audio_choices();
+        self.write_update();
         let app = self.app();
         let qualities = app.get_video_qualities();
         if qualities.row_count() > 0 {
@@ -3380,6 +3506,11 @@ fn report_fatal(msg: &str) {
 }
 
 fn main() {
+    // Antes de ponerse en marcha, una actualización comprueba así que funciona.
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--version") {
+        println!("YT-MPV {APP_VERSION}");
+        return;
+    }
     // Mesa daña al azar bloques de 4×4 píxeles de los iconos en gráficas Intel
     // mientras hay vídeo (visto en Mesa 26.1 con Iris Xe): no pasa sin su
     // compresión de color, que aquí no ahorra nada apreciable. Los demás
@@ -3422,6 +3553,8 @@ fn main() {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // Tras actualizarse, preguntarlo daría el archivo que ya no existe.
+    let exe = std::env::current_exe()?;
     net::ipv6(); // Lo comprueba en otro hilo antes de abrir nada.
                  // yt-dlp instalado por la app también debe ser visible para el hook de mpv.
     let bin_dir = ytdlp::app_bin_dir();
@@ -3571,6 +3704,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         window_scale: Cell::new(0.0),
         video_error: Rc::default(),
         local: RefCell::default(),
+        updater: RefCell::default(),
+        update: Cell::default(),
+        update_text: RefCell::new((UPDATE_CHECK, String::new())),
+        restart: Cell::new(false),
     });
     STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
 
@@ -4005,6 +4142,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     app.on_open_folder(|| with_state(|st| portal::open_path(&st.config.borrow().download_dir())));
     app.on_install_ytdlp(|| with_state(|st| st.install_ytdlp()));
     app.on_update_ytdlp(|| with_state(|st| st.update_ytdlp()));
+    app.on_renew(|| with_state(|st| st.renew()));
 
     app.on_cancel_download(|id| {
         with_state(|st| {
@@ -4074,15 +4212,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     app.window().on_close_requested(|| {
-        with_state(|st| {
-            st.note_progress(true);
-            let _ = st.mpv.command(&["stop"]);
-            for e in st.entries.borrow().values() {
-                if let Some(p) = &e.process {
-                    p.cancel();
-                }
-            }
-        });
+        with_state(|st| st.stop_all());
         slint::CloseRequestResponse::HideWindow
     });
 
@@ -4127,6 +4257,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         None => state.navigate(nav::Route::Home),
     }
 
+    let hub: Arc<dyn Hub> = Arc::new(GitHub::new(exe.clone()));
+    let updater = update::start(hub.clone(), |t| on_ui(move |st| st.updated(t)));
+    state.updates_ready(updater, hub);
+
     app.run()?;
     state.note_progress(true);
     stream::clear_playlists();
@@ -4167,5 +4301,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // salida limpia, algo que PDEATHSIG no alcanza a garantizar.
     ytdlp::close_worker();
     proc::sweep(Duration::from_millis(500));
+    if state.restart.get() {
+        std::process::Command::new(exe)
+            .args(std::env::args_os().skip(1))
+            .spawn()?;
+    }
     Ok(())
 }

@@ -1577,3 +1577,139 @@ msgstr ""
 #: src/ytdlp.rs:1975
 msgid "No se pudo actualizar yt-dlp"
 msgstr ""
+
+#: src/update.rs:351 src/update.rs:352
+msgid "Actualizar"
+msgstr ""
+
+#: src/main.rs:2730
+#, rust-format
+msgid "Actualizar a la versión {}"
+msgstr ""
+
+#: src/main.rs:2726 src/main.rs:2727
+msgid "Buscando actualizaciones…"
+msgstr ""
+
+#: src/main.rs:342
+msgid "Buscar actualizaciones"
+msgstr ""
+
+#: src/main.rs:2753
+#, rust-format
+msgid "Descargando la versión {}…"
+msgstr ""
+
+#: src/update.rs:293
+msgid "GitHub ha contestado algo que no se entiende."
+msgstr ""
+
+#: src/update.rs:193
+msgid "GitHub no admite más consultas por ahora. Prueba en una hora."
+msgstr ""
+
+#: src/update.rs:195
+#, rust-format
+msgid "GitHub no responde bien (error {})."
+msgstr ""
+
+#: src/update.rs:184
+msgid "GitHub tarda demasiado. Prueba más tarde."
+msgstr ""
+
+#: src/update.rs:233
+msgid "GitHub ya no tiene esa versión. Prueba más tarde."
+msgstr ""
+
+#: src/main.rs:2733
+#, rust-format
+msgid "Hay una versión nueva, la {}. Se instala desde el menú."
+msgstr ""
+
+#: src/main.rs:2752
+#, rust-format
+msgid "Instalando la versión {}…"
+msgstr ""
+
+#: src/update.rs:251
+msgid "La descarga ha llegado dañada. Prueba otra vez."
+msgstr ""
+
+#: src/update.rs:281
+msgid "La versión nueva no funciona en este equipo. Se queda la actual."
+msgstr ""
+
+#: src/update.rs:336
+#, rust-format
+msgid "No se pudo cambiar la aplicación: {}"
+msgstr ""
+
+#: src/update.rs:238
+#, rust-format
+msgid "No se pudo descargar la versión nueva: {}"
+msgstr ""
+
+#: src/update.rs:329
+#, rust-format
+msgid "No se pudo instalar: {}"
+msgstr ""
+
+#: src/update.rs:243
+#, rust-format
+msgid "No se pudo leer la descarga: {}"
+msgstr ""
+
+#: src/update.rs:321
+#, rust-format
+msgid "No se pudo pedir permiso para instalar: {}"
+msgstr ""
+
+#: src/update.rs:275
+#, rust-format
+msgid "No se pudo preparar la versión nueva: {}"
+msgstr ""
+
+#: src/update.rs:186
+msgid "No se puede conectar con GitHub."
+msgstr ""
+
+#: src/update.rs:311
+#, rust-format
+msgid "No se puede escribir donde está la aplicación: {}"
+msgstr ""
+
+#: src/update.rs:188
+#, rust-format
+msgid "No se puede preguntar a GitHub: {}"
+msgstr ""
+
+#: src/update.rs:346
+msgid "Pulsa para actualizar. También está en el menú."
+msgstr ""
+
+#: src/main.rs:2758
+#, rust-format
+msgid "Reiniciar con la versión {}"
+msgstr ""
+
+#: src/update.rs:324
+msgid "Se ha cancelado la instalación."
+msgstr ""
+
+#: src/update.rs:330
+msgid "sin permiso"
+msgstr ""
+
+#: src/main.rs:2749
+msgid "Tienes la última versión."
+msgstr ""
+
+#: src/main.rs:2762
+#, rust-format
+msgid "Versión {} instalada. Se usará al volver a abrir; en el menú puedes reiniciar ya."
+msgstr ""
+
+#: src/update.rs:340
+#, rust-format
+msgid "YT-MPV {} está disponible"
+msgstr ""

@@ -550,28 +550,25 @@ mod tests {
         let rt = rt();
         let slot = rt.slot(SourceId::Primary);
         let n = AtomicUsize::new(0);
-        let mut spawn = |_: Option<&std::path::Path>| {
+        let spawn = |_: Option<&std::path::Path>| {
             n.fetch_add(1, Ordering::SeqCst);
             Ok::<_, RtError>(fake(true))
         };
         for _ in 0..3 {
-            let _ = slot
-                .with(&rt.closing, Instant::now(), None, &mut spawn, |_| {
-                    Cycle::Clean(())
-                })
-                .unwrap();
-        }
-        assert_eq!(n.load(Ordering::SeqCst), 1); // siempre el mismo proceso
-        let _ = slot
-            .with(&rt.closing, Instant::now(), None, &mut spawn, |_| {
-                Cycle::Broken(())
-            })
-            .unwrap();
-        let _ = slot
-            .with(&rt.closing, Instant::now(), None, &mut spawn, |_| {
+            slot.with(&rt.closing, Instant::now(), None, spawn, |_| {
                 Cycle::Clean(())
             })
             .unwrap();
+        }
+        assert_eq!(n.load(Ordering::SeqCst), 1); // siempre el mismo proceso
+        slot.with(&rt.closing, Instant::now(), None, spawn, |_| {
+            Cycle::Broken(())
+        })
+        .unwrap();
+        slot.with(&rt.closing, Instant::now(), None, spawn, |_| {
+            Cycle::Clean(())
+        })
+        .unwrap();
         assert_eq!(n.load(Ordering::SeqCst), 2); // relevado: el Broken lo descartó
     }
 
@@ -579,7 +576,7 @@ mod tests {
     fn releva_cuando_cambia_el_jar() {
         let rt = rt();
         let slot = rt.slot(SourceId::Primary);
-        let mut spawn = |j: Option<&std::path::Path>| {
+        let spawn = |j: Option<&std::path::Path>| {
             Ok::<_, RtError>(Fake {
                 idle: true,
                 jar: j.map(|p| p.to_path_buf()),
@@ -589,21 +586,18 @@ mod tests {
         };
         let a = std::path::Path::new("/tmp/a.jar");
         let b = std::path::Path::new("/tmp/b.jar");
-        let _ = slot
-            .with(&rt.closing, Instant::now(), Some(a), spawn, |_| {
-                Cycle::Clean(())
-            })
-            .unwrap();
-        let _ = slot
-            .with(&rt.closing, Instant::now(), Some(b), &mut spawn, |_| {
-                Cycle::Clean(())
-            })
-            .unwrap();
-        let _ = slot
-            .with(&rt.closing, Instant::now(), Some(b), &mut spawn, |_| {
-                Cycle::Clean(())
-            })
-            .unwrap();
+        slot.with(&rt.closing, Instant::now(), Some(a), spawn, |_| {
+            Cycle::Clean(())
+        })
+        .unwrap();
+        slot.with(&rt.closing, Instant::now(), Some(b), spawn, |_| {
+            Cycle::Clean(())
+        })
+        .unwrap();
+        slot.with(&rt.closing, Instant::now(), Some(b), spawn, |_| {
+            Cycle::Clean(())
+        })
+        .unwrap();
         // Sólo 2 arranques: usar el mismo jar no releva.
         assert!(slot.is_some());
     }
@@ -812,15 +806,14 @@ mod tests {
         );
         assert!(matches!(r, Err(RtError::Retired)));
         assert!(!slot.is_some(), "el arrancado sobraba y se dejó caer");
-        let _ = slot
-            .with(
-                &rt.closing,
-                Instant::now(),
-                None,
-                |_| Ok::<_, RtError>(fake(true)),
-                |_| Cycle::Clean(()),
-            )
-            .unwrap();
+        slot.with(
+            &rt.closing,
+            Instant::now(),
+            None,
+            |_| Ok::<_, RtError>(fake(true)),
+            |_| Cycle::Clean(()),
+        )
+        .unwrap();
         assert!(slot.is_some());
     }
 
@@ -839,33 +832,31 @@ mod tests {
         // En curso: el trabajador está FUERA del cerrojo, así que la retirada
         // no lo ve; el sello lo invalida y la restauración lo descarta.
         let pendiente = std::sync::atomic::AtomicBool::new(false);
-        let _ = slot
-            .with(
-                &rt.closing,
-                Instant::now(),
-                None,
-                |_| Ok::<_, RtError>(fake(true)),
-                |w| {
-                    pendiente.store(slot.retire(), Ordering::SeqCst);
-                    w.idle = true;
-                    Cycle::Clean(())
-                },
-            )
-            .unwrap();
+        slot.with(
+            &rt.closing,
+            Instant::now(),
+            None,
+            |_| Ok::<_, RtError>(fake(true)),
+            |w| {
+                pendiente.store(slot.retire(), Ordering::SeqCst);
+                w.idle = true;
+                Cycle::Clean(())
+            },
+        )
+        .unwrap();
         assert!(
             !pendiente.load(Ordering::SeqCst),
             "el cerrojo no estaba tomado"
         );
         assert!(!slot.is_some(), "no se restauró el relevado");
-        let _ = slot
-            .with(
-                &rt.closing,
-                Instant::now(),
-                None,
-                |_| Ok::<_, RtError>(fake(true)),
-                |_| Cycle::Clean(()),
-            )
-            .unwrap();
+        slot.with(
+            &rt.closing,
+            Instant::now(),
+            None,
+            |_| Ok::<_, RtError>(fake(true)),
+            |_| Cycle::Clean(()),
+        )
+        .unwrap();
         assert!(slot.is_some());
     }
 

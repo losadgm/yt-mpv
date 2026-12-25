@@ -1,0 +1,77 @@
+# Al subir una etiqueta vX.Y.Z se compila en los tres sistemas y se publica la
+# versión. La aplicación la encuentra sola.
+#
+# El código solo compila hoy en Linux (usa prctl, D-Bus y libmpv.so.2): los otros
+# dos se intentan, pero no impiden publicar.
+name: Publicar versión
+
+on:
+  push:
+    tags: ["v*"]
+  # Compila todo sin publicar nada.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # La más antigua con libmpv.so.2: la 22.04 trae libmpv.so.1, y lo que se
+          # compila ahí no se abre en las demás.
+          - { os: ubuntu-24.04, name: yt-mpv-linux-x86_64, optional: false }
+          - { os: windows-latest, name: yt-mpv-windows-x86_64.exe, optional: true }
+          - { os: macos-latest, name: yt-mpv-macos-aarch64, optional: true }
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: La etiqueta y Cargo.toml dicen la misma versión
+        if: github.ref_type == 'tag'
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libmpv-dev dpkg-dev build-essential
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - run: |
+          mkdir salida
+          cp "target/release/yt-mpv${{ runner.os == 'Windows' && '.exe' || '' }}" "salida/${{ matrix.name }}"
+          "salida/${{ matrix.name }}" --version
+      - if: runner.os == 'Linux'
+        run: packaging/build-deb.sh && cp target/debian/*.deb salida/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: salida/*
+          if-no-files-found: error
+          retention-days: 5
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: salida
+          merge-multiple: true
+      - name: Publicar con lo que cuenta CHANGELOG.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '/^## /{on = ($2 == v)} on && !/^## /' CHANGELOG.md > notas.md
+          # Hasta que está todo subido es un borrador: así nadie encuentra media versión.
+          gh release create "$GITHUB_REF_NAME" salida/* --draft --title "YT-MPV $version" --notes-file notas.md
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

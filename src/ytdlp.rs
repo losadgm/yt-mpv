@@ -1684,8 +1684,8 @@ pub const PREFETCH_MAX: usize = 4;
 /// rato para casi todo lo que se abra desde esa conexión.
 const BOT_CHECK_TTL: Duration = Duration::from_secs(30 * 60);
 
-/// Última comprobación de robots y la VPN por la que se salía entonces
-/// (ver `vpn_name`).
+// Última comprobación de robots y la VPN por la que se salía entonces
+// (ver `vpn_name`).
 // INSERVIBLE: vive en `source_rt`.
 
 /// ¿Pide YouTube la comprobación de robots? Sólo para clasificar; el texto
@@ -2069,8 +2069,8 @@ impl Drop for Worker {
     }
 }
 
-/// YouTube ha rechazado enlaces: la siguiente petición estrena sesión (ver
-/// `visit` en worker.py).
+// YouTube ha rechazado enlaces: la siguiente petición estrena sesión (ver
+// `visit` en worker.py).
 // INSERVIBLES: NEW_VISIT y el hueco del ayudante viven en `source_rt`.
 
 /// yt-dlp desde Python con los ajustes de `worker.py`.

@@ -306,7 +306,7 @@ mod tests {
         let f = tmp("roto");
         let original = "{version:2, items: [ ";
         std::fs::write(&f, original).unwrap();
-        let mut j = Journal::load_from(&f);
+        let j = Journal::load_from(&f);
         assert!(j.items.is_empty());
         assert_eq!(j.origin, Origin::Corrupt);
         let mut j2 = Journal::load_from(&f); // segunda vista para el caso fallo

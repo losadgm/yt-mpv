@@ -163,6 +163,7 @@ pub fn texto(f: &Fail) -> String {
 }
 
 /// Texto corto sin contexto, para mensajes de diagnóstico y pruebas.
+#[allow(dead_code, reason = "sólo lo usan las pruebas")]
 pub fn message_corto(f: &Fail) -> String {
     texto(f)
 }

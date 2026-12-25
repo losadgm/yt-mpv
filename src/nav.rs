@@ -1312,7 +1312,7 @@ impl State {
                     }
                 }
             }
-            all.sort_by(|a, b| b.1.cmp(&a.1));
+            all.sort_by_key(|x| std::cmp::Reverse(x.1));
             let items: Vec<Item> = all.into_iter().map(|x| x.0).take(150).collect();
             if items.is_empty() && !errors.is_empty() {
                 return Err(errors.swap_remove(0));

@@ -1,0 +1,63 @@
+# Novedades
+
+## 0.3.7
+
+- La aplicación se actualiza sola: al abrirla y cada hora mira si hay una versión nueva en
+  GitHub, y en el menú está «Buscar actualizaciones». Con el `.deb` avisa en el escritorio y
+  se instala al pulsar el aviso; el programa suelto se cambia solo. La nueva se usa al volver
+  a abrir.
+- Si YouTube limita los subtítulos (error 429), la descarga sigue sin ellos en vez de fallar,
+  y durante diez minutos no se vuelven a pedir.
+
+## 0.3.6
+
+- Al cancelar una descarga o cerrar la aplicación ya no quedan procesos en marcha.
+
+## 0.3.5
+
+- Barra de reproducción: al pasar el puntero se ve una miniatura del fotograma de ese momento,
+  con el tiempo y el capítulo debajo.
+- Barra lateral: Inicio, Shorts, Suscripciones, Historial y Descargados. Se pliega a sólo
+  iconos con el botón de arriba a la izquierda (y sola si la ventana es estrecha), y recuerda
+  cómo la dejaste.
+- Tus canales en la barra lateral, con su foto, un punto si tienen vídeos nuevos y un buscador.
+  Con la cuenta conectada por código salen todas tus suscripciones (se renuevan cada 12 h como
+  mucho); si no, los canales que sigues desde aquí. Las fotos cargan sólo al verse.
+- Filtros como los de YouTube encima de las miniaturas, en lugar de las pestañas: temas de
+  Inicio, tipos de resultado y pestañas del canal.
+- Vídeos y Shorts que tardaban en empezar: YouTube niega el audio a parte de las sesiones sin
+  cuenta. Ahora se comprueba, se cambia de sesión si hace falta y se recuerda la buena. Lo que
+  se prepara de antemano ya no retrasa al vídeo que abres.
+- Los capítulos de la barra de reproducción son segmentos separados con los extremos
+  redondeados.
+- Las flechas del teclado desplazan el panel en el que estás. La barra lateral se puede
+  ensanchar y plegar con su tirador, y plegada tiene más margen.
+- Subtítulos traducidos: si YouTube no da la traducción (error 429), se traducen los originales
+  con el traductor de Google.
+- Menos CPU y memoria al reproducir: el vídeo ya no se copia entre la gráfica y la memoria, y
+  al cerrarlo se devuelve lo que ocupaba.
+- Iconos con píxeles sueltos en gráficas Intel mientras hay un vídeo.
+- El modo ligero automático caduca a los 7 días, por si fue algo puntual.
+
+## 0.3.4
+
+- Idioma de la interfaz: español (por defecto) o inglés, en el menú. Se cambia al momento, y
+  YouTube responde también en ese idioma.
+- Subtítulos: nueva ventana «Apariencia» (tamaño, color, contorno, fondo con su opacidad y
+  altura), desde el menú de subtítulos o el principal. «Traducir a otro idioma…» permite elegir
+  cualquier traducción.
+- Subtítulos generados: la puntuación va pegada a la palabra (comas, puntos y coma, «¿», «¡»…),
+  con las reglas del francés.
+- Protección contra bloqueos (opcional, con aviso de lo que cuesta): cuando YouTube pide
+  confirmar que no eres un robot, se genera el token que usa su web (bgutil-pot, ~50 MB que se
+  descargan al activarla).
+- «Para ti» ya no se corta a los ~90 vídeos: el scroll es infinito.
+- Pestaña Shorts más rápida: empieza con menos vídeos, recuerda dónde iba y pide primero las
+  miniaturas visibles. Al pasar Shorts se preparan tres por delante y uno por detrás, y el
+  círculo de carga sólo aparece si tarda más de 0,7 s.
+- Vistas previas al pasar el puntero también en el modo automático de equipos modestos (sólo se
+  quitan con renderizado por software).
+- Todas las miniaturas verticales o con franjas negras llevan el fondo difuminado a los lados.
+- Barra de progreso de las miniaturas rediseñada (ya no la cortan las esquinas redondeadas).
+- Pasar el vídeo a segundo plano ya no hace petardear el audio, y al volver se ve al instante
+  (se prepara al pasar el puntero por el reproductor pequeño).

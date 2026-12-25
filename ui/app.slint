@@ -13,6 +13,7 @@ export { Theme, Icons, FormatRow, DownloadItem, Card, TabItem, Chapter, Subtitle
 component MenuRow inherits Rectangle {
     in property <string> text;
     in property <image> icon;
+    in property <bool> accent;
     callback activated();
     height: max(36px, label.preferred-height + 12px);
     border-radius: 6px;
@@ -25,11 +26,12 @@ component MenuRow inherits Rectangle {
             alignment: center;
             Icon {
                 source: root.icon;
+                color: root.accent ? Theme.accent : Theme.window-fg;
             }
         }
         label := Text {
             text: root.text;
-            color: Theme.window-fg;
+            color: root.accent ? Theme.accent : Theme.window-fg;
             font-size: Theme.font-size;
             vertical-alignment: center;
             overflow: elide;
@@ -293,6 +295,10 @@ export component AppWindow inherits Window {
     callback open-folder();
     callback install-ytdlp();
     callback update-ytdlp();
+    // La versión nueva de la app: qué ofrece el menú y si hay una esperando.
+    in property <string> update-text;
+    in property <bool> update-pending;
+    callback renew();
     callback retry-info();
     callback cancel-download(int);
     callback remove-download(int);
@@ -645,6 +651,15 @@ export component AppWindow inherits Window {
                 Separator {
                     y: parent.height - 1px;
                 }
+                // Hay una versión nueva esperando en el menú.
+                if root.update-pending: Rectangle {
+                    x: parent.width - 20px;
+                    y: 11px;
+                    width: 9px;
+                    height: 9px;
+                    border-radius: 4.5px;
+                    background: Theme.accent-bg;
+                }
 
                 menu := PopupWindow {
                     x: parent.width - self.width - 10px;
@@ -859,6 +874,15 @@ export component AppWindow inherits Window {
                                 activated => {
                                     menu.close();
                                     root.update-ytdlp();
+                                }
+                            }
+                            MenuRow {
+                                text: root.update-text;
+                                icon: root.update-pending ? Icons.download : Icons.refresh;
+                                accent: root.update-pending;
+                                activated => {
+                                    menu.close();
+                                    root.renew();
                                 }
                             }
                             Separator { }

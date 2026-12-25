@@ -102,7 +102,7 @@ pub fn all(dirs: &[PathBuf]) -> Vec<LocalFile> {
     });
     let mut seen = std::collections::HashSet::new();
     files.retain(|f| seen.insert(f.id.clone()));
-    files.sort_by(|a, b| b.modified.cmp(&a.modified));
+    files.sort_by_key(|f| std::cmp::Reverse(f.modified));
     files
 }
 

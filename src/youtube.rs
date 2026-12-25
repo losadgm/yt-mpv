@@ -782,7 +782,7 @@ fn tv_more(token: &str) -> Result<Page, String> {
         }
     }
     dedup(&mut page.items);
-    page.continuation = Some(format!(" {}", rows.join(" "))).filter(|_| !rows.is_empty());
+    page.continuation = (!rows.is_empty()).then(|| format!(" {}", rows.join(" ")));
     Ok(page)
 }
 

@@ -157,7 +157,7 @@ const SCHEMA: store::Schema<Store> = store::Schema {
 };
 
 #[cfg(test)]
-use crate::store::{preserve, remove_sidecars};
+use crate::store::preserve;
 
 #[cfg(test)]
 fn decode(bytes: &[u8]) -> Store {
@@ -500,7 +500,7 @@ mod tests {
 
     #[test]
     fn objeto_sin_version_es_corrupto() {
-        let mut st = decode(br#"{"seen": []}"#);
+        let st = decode(br#"{"seen": []}"#);
         assert_eq!(st.origin, Origin::Corrupt);
     }
 
@@ -534,7 +534,7 @@ mod tests {
         assert_eq!(st.seen.len(), 1005, "la carga no expulsa");
         st.note(&cid("aaaa00500xxx"), 15.0, 100.0); // dedup de uno del medio: 1005
         st.note(&cid("nueva000000"), 15.0, 100.0); // 1006 > 1000 → drain(6)
-        let cabeza = ids(&st).first().cloned().unwrap_or_default();
+        let _cabeza = ids(&st).first().cloned().unwrap_or_default();
 
         // El drain saca las PRIMERAS 6 (más viejas): 00000..00005
         // — pero 99999 se MUDÓ al final, así que sigue vivo; las seis
@@ -559,7 +559,7 @@ mod tests {
 
     #[test]
     fn carga_no_marca_sucio() {
-        let mut st = load_from(&Path::new("/definitely/no/existe/progress.json"));
+        let mut st = load_from(Path::new("/definitely/no/existe/progress.json"));
         assert_eq!(st.origin, Origin::Fresh);
         let _ = st.resume(&cid("aaaaaaaaaaa"));
         st.dirty = false;

@@ -58,7 +58,7 @@ Architecture: $ARCH
 Maintainer: $MAINTAINER
 Installed-Size: $SIZE
 Depends: $DEPENDS
-Recommends: xdg-desktop-portal-gtk | xdg-desktop-portal-backend, python3-secretstorage
+Recommends: xdg-desktop-portal-gtk | xdg-desktop-portal-backend, python3-secretstorage, pkexec
 Breaks: yt-dlp (<< 2025.11)
 Section: video
 Priority: optional
