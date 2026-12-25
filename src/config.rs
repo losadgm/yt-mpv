@@ -1,13 +1,14 @@
 //! Preferencias persistentes (~/.config/yt-mpv/config.json).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::ids::SourceId;
 use crate::util;
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(default)]
+#[derive(Clone, Debug)]
 pub struct Config {
     pub download_dir: Option<PathBuf>,
     /// Otras carpetas en las que se ha descargado algo (ver `library_dirs`).
@@ -56,6 +57,312 @@ pub struct Config {
     pub ytdlp_cache: Option<(PathBuf, u64, String)>,
     /// Última comprobación automática de actualizaciones de yt-dlp (Unix, s).
     pub ytdlp_checked: i64,
+    /// Campos de nivel superior que esta compilación no conoce: se conservan
+    /// tal cual al guardar.
+    extra: serde_json::Map<String, serde_json::Value>,
+    /// Ajustes por fuente, con su clave corta (`SourceId::key`).
+    pub sources: Sources,
+}
+
+/// Ajustes de cada fuente, por clave. Hasta ahora todos son de la fuente
+/// primaria, pero la clave no siempre es `"v1"`: la de la fuente de prueba no
+/// existe en un binario de release, y sus datos se guardan igualmente (se
+/// conservan crudos y no se resuelven).
+///
+/// Al guardar va envuelto en `{"guardados": {...}}`: si algún día hay que
+/// cambiar lo que se guarda de otra fuente, la forma actual sigue cargando
+/// sin ambigüedad.
+#[derive(Default, Clone, Debug, PartialEq)]
+pub struct Sources {
+    guardados: BTreeMap<String, SourceCfg>,
+    /// Entradas que esta compilación no sabe interpretar (clave desconocida,
+    /// volátil o valor mal tipado): se conservan y se devuelven tal cual.
+    crudos: BTreeMap<String, serde_json::Value>,
+}
+
+/// Lo que se escribe en disco.
+#[derive(Serialize, Deserialize)]
+struct SourcesGuardadas {
+    #[serde(default)]
+    guardados: BTreeMap<String, SourceCfg>,
+    #[serde(flatten)]
+    crudos: BTreeMap<String, serde_json::Value>,
+}
+
+impl From<Sources> for SourcesGuardadas {
+    fn from(s: Sources) -> Self {
+        Self {
+            guardados: s.guardados,
+            crudos: s.crudos,
+        }
+    }
+}
+
+impl From<SourcesGuardadas> for Sources {
+    fn from(g: SourcesGuardadas) -> Self {
+        Self {
+            guardados: g.guardados,
+            crudos: g.crudos,
+        }
+    }
+}
+
+#[allow(dead_code, reason = "lo usará la pestaña de ajustes por fuente")]
+impl Sources {
+    /// Ajustes de una fuente (por omisión si no hay ninguno). Devuelve una
+    /// copia: quien los lea no puede retener un préstamo del `Config`.
+    pub fn get(&self, source: SourceId) -> SourceCfg {
+        self.guardados
+            .get(source.key())
+            .cloned()
+            .unwrap_or_else(|| SourceCfg::defaults(source))
+    }
+
+    /// Igual, para leer un campo sobre la marcha (`cfg.sources.volume(id)`).
+    pub fn volumen(&self, source: SourceId) -> f64 {
+        self.get(source).volume.unwrap_or(80.0)
+    }
+
+    /// Para editar: crea la entrada con sus valores por omisión.
+    pub fn get_mut(&mut self, source: SourceId) -> &mut SourceCfg {
+        let defaults = SourceCfg::defaults(source);
+        self.guardados
+            .entry(source.key().to_string())
+            .or_insert(defaults)
+    }
+
+    /// Mete (o sobrescribe) los ajustes de una fuente ya construidos.
+    pub fn poner(&mut self, source: SourceId, cfg: SourceCfg) {
+        self.guardados.insert(source.key().to_string(), cfg);
+    }
+
+    /// Entradas guardadas (para las pruebas y los diagnósticos).
+    pub fn guardados(&self) -> &BTreeMap<String, SourceCfg> {
+        &self.guardados
+    }
+
+    /// ¿No hay nada que guardar?
+    pub fn vacio(&self) -> bool {
+        self.guardados.is_empty() && self.crudos.is_empty()
+    }
+
+    /// Claves guardadas que esta compilación no sabe interpretar.
+    pub fn desconocidas(&self) -> impl Iterator<Item = &String> {
+        self.guardados
+            .keys()
+            .filter(|k| SourceId::from_key(k).is_none())
+    }
+}
+
+/// Ajustes de UNA fuente. Todo campo es `Option`: el valor que falta se toma
+/// de los valores por omisión de la fuente, y cada fuente los fija.
+///
+/// Tolerante al valor mal tipado: el campo roto cae a su valor por omisión en
+/// vez de tirar el config entero. Para eso se deserializa por un mapa de
+/// valores y cada campo se prova por separado.
+#[derive(Default, Clone, Debug, PartialEq)]
+pub struct SourceCfg {
+    pub volume: Option<f64>,
+    pub playback_height: Option<i32>,
+    pub video_max_height: Option<u32>,
+    pub video_container: Option<i32>,
+    pub prefer_h264: Option<bool>,
+    pub embed_subs: Option<bool>,
+    pub embed_meta: Option<bool>,
+    pub audio_format: Option<i32>,
+    pub audio_quality: Option<i32>,
+    pub subtitle_pref: Option<String>,
+    pub subtitle_style: Option<SubStyle>,
+    pub hide_shorts: Option<bool>,
+    pub performance: Option<i32>,
+    pub antibot: Option<bool>,
+    pub account_browser: Option<Option<(String, PathBuf)>>,
+}
+
+/// Genera, para el mismo listado de campos: la resolución con los valores por
+/// omisión, los valores por omisión desde la app, el acceso por nombre (para
+/// migrar y volcar), y el ser/de tolerante (cada campo se prova por separado;
+/// el mal tipado cae a su valor por omisión en vez de tirar el config
+/// entero). Un campo nuevo sin meter aquí no compila.
+macro_rules! campos {
+    ($($campo:ident),* $(,)?) => {
+        impl SourceCfg {
+            /// Rellena con los valores por omisión lo que falte. Literal
+            /// completo (sin `..`): un campo nuevo sin resolver no compila.
+            #[allow(dead_code, reason = "aún no lo llama la aplicación")]
+fn rellenar(mut self, d: &SourceCfg) -> SourceCfg {
+                $( self.$campo = self.$campo.or(d.$campo.clone()); )*
+                self
+            }
+
+            /// Los valores por omisión de la fuente, como configuración.
+            fn del_alma(c: &Config, source: SourceId) -> SourceCfg {
+                let _ = source;
+                SourceCfg { $( $campo: Some(c.$campo.clone()), )* }
+            }
+
+            /// Un campo por su nombre, ya como JSON.
+            #[allow(dead_code, reason = "aún no lo llama la aplicación")]
+fn crudo(&self, nombre: &str) -> Option<serde_json::Value> {
+                match nombre {
+                    $(
+                        stringify!($campo) => match serde_json::to_value(&self.$campo) {
+                            // Un `None` no es un valor: quien pregunte por él
+                            // tiene que ver que no está.
+                            Ok(serde_json::Value::Null) | Err(_) => None,
+                            Ok(v) => Some(v),
+                        },
+                    )*
+                    _ => None,
+                }
+            }
+
+            /// Mete un valor JSON en el campo de ese nombre; mal tipado, lo
+            /// deja como estaba.
+            fn meter(&mut self, nombre: &str, v: serde_json::Value) {
+                match nombre {
+                    $(
+                        stringify!($campo) => {
+                            if let Ok(ok) = serde_json::from_value(v) {
+                                self.$campo = Some(ok);
+                            }
+                        }
+                    )*
+                    _ => {}
+                }
+            }
+
+            /// Los nombres de campo, para copiarlos de punta a punta.
+            #[allow(dead_code, reason = "aún no lo llama la aplicación")]
+const NOMBRES: &'static [&'static str] = &[$( stringify!($campo) ),*];
+        }
+
+        impl Serialize for SourceCfg {
+            fn serialize<S>(&self, ser: S) -> Result<S::Ok, S::Error>
+            where
+                S: serde::Serializer,
+            {
+                use serde::ser::SerializeMap as _;
+                let mut m = ser.serialize_map(None)?;
+                $( if let Some(v) = &self.$campo { m.serialize_entry(stringify!($campo), v)?; } )*
+                m.end()
+            }
+        }
+
+        impl<'de> Deserialize<'de> for SourceCfg {
+            fn deserialize<D>(d: D) -> Result<Self, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                let v: serde_json::Value = serde::Deserialize::deserialize(d)?;
+
+                let mut c = SourceCfg::default();
+                let Some(m) = v.as_object() else { return Ok(c) };
+                $(
+                    if let Some(x) = m.get(stringify!($campo)) {
+                        c.meter(stringify!($campo), x.clone());
+                    }
+                )*
+                Ok(c)
+            }
+        }
+    };
+}
+
+const MIGRADOS_V1: &[(&str, &str)] = &[
+    ("volume", "volume"),
+    ("playback_height", "playback_height"),
+    ("video_max_height", "video_max_height"),
+    ("video_container", "video_container"),
+    ("prefer_h264", "prefer_h264"),
+    ("embed_subs", "embed_subs"),
+    ("embed_meta", "embed_meta"),
+    ("audio_format", "audio_format"),
+    ("audio_quality", "audio_quality"),
+    ("subtitle_pref", "subtitle_pref"),
+    ("subtitle_style", "subtitle_style"),
+    ("hide_shorts", "hide_shorts"),
+    ("performance", "performance"),
+    ("antibot", "antibot"),
+    ("account_browser", "account_browser"),
+];
+
+impl Config {
+    /// Cuántos campos tienen ya su sitio en los ajustes de la fuente
+    /// primaria (para las pruebas y los diagnósticos).
+    #[allow(dead_code, reason = "aún no lo llama la aplicación")]
+    pub fn migrados_v1(&self) -> usize {
+        self.sources
+            .guardados()
+            .get(SourceId::V1.key())
+            .map_or(0, |c| {
+                SourceCfg::NOMBRES
+                    .iter()
+                    .filter(|n| c.crudo(n).is_some())
+                    .count()
+            })
+    }
+
+    /// Pasa a la fuente primaria lo que un config viejo aún tiene plano arriba.
+    /// Lo que la fuente ya tenga allí manda (migrar dos veces da lo mismo).
+    fn migrar(&mut self, crudo: &serde_json::Map<String, serde_json::Value>) {
+        let mut caja = self
+            .sources
+            .guardados
+            .get(SourceId::V1.key())
+            .cloned()
+            .unwrap_or_default();
+        let mut cambia = false;
+        for (viejo, campo) in MIGRADOS_V1 {
+            if caja.crudo(campo).is_some() {
+                continue;
+            }
+            let Some(v) = crudo.get(*viejo) else { continue };
+            caja.meter(campo, v.clone());
+            cambia = true;
+        }
+        if cambia {
+            self.sources.poner(SourceId::V1, caja);
+        }
+    }
+}
+
+campos!(
+    volume,
+    playback_height,
+    video_max_height,
+    video_container,
+    prefer_h264,
+    embed_subs,
+    embed_meta,
+    audio_format,
+    audio_quality,
+    subtitle_pref,
+    subtitle_style,
+    hide_shorts,
+    performance,
+    antibot,
+    account_browser,
+);
+
+impl SourceCfg {
+    /// Valores por omisión de una fuente: los de la app (fuente primaria) o
+    /// ninguno (sólo puede pasarle a una fuente sin ajustes propios, como la
+    /// de prueba). El consumidor mira la `caps`.
+    pub fn defaults(source: SourceId) -> SourceCfg {
+        match source {
+            SourceId::V1 => Self::del_alma(&Config::default(), source),
+            // `Fixture` sólo existe en depuración: en la versión sobra la rama.
+            #[allow(unreachable_patterns)]
+            _ => Self::default(),
+        }
+    }
+
+    /// Los valores efectivos: lo guardado y, detrás, los de omisión.
+    #[allow(dead_code, reason = "aún no lo llama la aplicación")]
+    pub fn resueltos(&self, source: SourceId) -> SourceCfg {
+        self.clone().rellenar(&SourceCfg::defaults(source))
+    }
 }
 
 /// Aspecto de los subtítulos en el reproductor.
@@ -130,6 +437,8 @@ impl Default for Config {
             account_browser: None,
             ytdlp_cache: None,
             ytdlp_checked: 0,
+            sources: Sources::default(),
+            extra: serde_json::Map::new(),
         }
     }
 }
@@ -139,6 +448,11 @@ fn path() -> PathBuf {
 }
 
 impl Config {
+    /// Claves de fuente que ya no se usan (las fuente retiradas). No se
+    /// reutilizan nunca con otro significado.
+    #[allow(dead_code, reason = "aún no lo llama la aplicación")]
+    pub const CLAVES_RETIRADAS: &'static [&'static str] = &[];
+
     pub fn load() -> Self {
         util::load_json(&path())
     }
@@ -204,3 +518,254 @@ pub fn pretty_path(p: &std::path::Path) -> String {
         Err(_) => p.display().to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn un_config_viejo_conserva_sus_valores() {
+        // Un fichero de la versión anterior: los campos planos.
+        let viejo = r#"{"volume": 42.0, "language": "gl", "hide_shorts": true,
+                        "performance": 2, "window_width": 900.0}"#;
+        let r: Result<Config, _> = serde_json::from_str(viejo);
+        let c: Config = r.unwrap();
+        assert_eq!(
+            c.sources.get(SourceId::V1).volume,
+            Some(42.0),
+            "el volumen se va a su fuente"
+        );
+        assert_eq!(c.sources.get(SourceId::V1).hide_shorts, Some(true));
+        assert_eq!(c.sources.get(SourceId::V1).performance, Some(2));
+        assert_eq!(c.language, "gl", "lo que sigue siendo global se queda");
+        assert_eq!(c.window_width, 900.0);
+        assert_eq!(c.migrados_v1(), 3, "volume, hide_shorts y performance");
+        assert_eq!(c.extra.len(), 0, "no queda nada viejo arriba");
+    }
+
+    #[test]
+    fn un_valor_mal_tipado_usa_el_valor_por_omision() {
+        let roto = r#"{"volume": "mucho", "playback_height": 720}"#;
+        let c: Config = serde_json::from_str(roto).unwrap();
+        assert_eq!(c.volume, 80.0, "el campo roto no tumba la carga");
+        assert_eq!(c.playback_height, 720, "el resto sí carga");
+    }
+
+    #[test]
+    fn cada_fuente_tiene_sus_ajustes() {
+        let mut c = Config::default();
+        c.sources.get_mut(SourceId::V1).volume = Some(30.0);
+        assert_eq!(c.sources.volumen(SourceId::V1), 30.0);
+        #[cfg(debug_assertions)]
+        assert_eq!(
+            c.sources.get(SourceId::Fixture).volume,
+            None,
+            "sin ajustes propios"
+        );
+        assert_eq!(
+            c.sources.get(SourceId::Fixture).volume,
+            None,
+            "nada que heredar"
+        );
+        assert!(c.sources.guardados().contains_key("v1"));
+    }
+
+    #[test]
+    fn lo_desconocido_sobrevive_a_la_ida_y_la_vuelta() {
+        let texto = r#"{"volume": 50.0,
+                        "sources": {"guardados": {"v1": {"volume": 60.0}},
+                                    "zz": {"algo": [1, 2]}},
+                        "campo_raro": {"x": 1}}"#;
+        let c: Config = serde_json::from_str(texto).unwrap();
+        let otra = serde_json::to_string(&c).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&otra).unwrap();
+        assert_eq!(v["sources"]["guardados"]["v1"]["volume"], 60.0);
+        assert_eq!(v["sources"]["zz"]["algo"][1], 2, "clave desconocida");
+        assert_eq!(v["campo_raro"]["x"], 1, "campo de nivel superior");
+    }
+
+    #[test]
+    fn guardar_dos_veces_da_el_mismo_texto() {
+        let c: Config = serde_json::from_str(r#"{"sources": {"zz": {"a": 1}}}"#).unwrap();
+        let a = serde_json::to_string(&c).unwrap();
+        let b = serde_json::to_string(&serde_json::from_str::<Config>(&a).unwrap()).unwrap();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn por_omision_no_se_escribe_ni_sources_ni_una_clave_retirada() {
+        let v: serde_json::Value = serde_json::to_value(Config::default()).unwrap();
+        assert!(
+            v.get("sources").is_none(),
+            "un config vacío no añade `sources`"
+        );
+        for campo in v.as_object().unwrap().keys() {
+            assert!(
+                !Config::CLAVES_RETIRADAS.contains(&campo.as_str()),
+                "el campo {campo} es de antes de la migración"
+            );
+        }
+    }
+}
+
+/// Ser/de de `Config`: sin deriva, para conservar crudos los campos que esta
+/// compilación no conoce (de otra versión o de otra fuente) y para no escribir
+/// `sources` si está vacío.
+macro_rules! serde_config {
+    ($($campo:ident),* $(,)?) => {
+        impl Serialize for Config {
+            fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeMap as _;
+                let mut m = ser.serialize_map(None)?;
+                $( m.serialize_entry(stringify!($campo), &self.$campo)?; )*
+                if !self.sources.vacio() {
+                    m.serialize_entry("sources", &SourcesGuardadas::from(self.sources.clone()))?;
+                }
+                for (k, v) in &self.extra {
+                    m.serialize_entry(k, v)?;
+                }
+                m.end()
+            }
+        }
+
+        impl<'de> Deserialize<'de> for Config {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                let v = serde_json::Value::deserialize(d)?;
+                let mut c = Config::default();
+                let Some(m) = v.as_object() else { return Ok(c) };
+                let mut arriba = serde_json::Map::new();
+                for (k, x) in m.iter() {
+                    if Config::NOMBRES.contains(&k.as_str()) {
+                        c.meter(k.as_str(), x.clone());
+                    } else {
+                        arriba.insert(k.clone(), x.clone());
+                    }
+                }
+                if let Some(s) = arriba.remove("sources") {
+                    if let Ok(ok) = serde_json::from_value::<SourcesGuardadas>(s) {
+                        c.sources = ok.into();
+                    }
+                }
+                // Sólo un fichero de antes de la migración trae los campos
+                // planos sin `sources`: a partir del primer guardado cada uno
+                // ya vive donde le toca y migrar otra vez añadiría copias.
+                if !m.contains_key("sources") {
+                    c.migrar(m);
+                }
+                c.extra = arriba;
+                Ok(c)
+            }
+        }
+    };
+}
+
+/// Campos de `Config`: los accesos por nombre y la lista que recorre el
+/// ser/de. Un campo nuevo sin meter aquí no compila.
+macro_rules! campos_config {
+    ($($campo:ident),* $(,)?) => {
+        impl Config {
+            /// Un campo por su nombre, ya como JSON.
+            #[allow(dead_code, reason = "aún no lo llama la aplicación")]
+fn crudo(&self, nombre: &str) -> Option<serde_json::Value> {
+                match nombre {
+                    $(
+                        stringify!($campo) => match serde_json::to_value(&self.$campo) {
+                            // Un `None` no es un valor: quien pregunte por él
+                            // tiene que ver que no está.
+                            Ok(serde_json::Value::Null) | Err(_) => None,
+                            Ok(v) => Some(v),
+                        },
+                    )*
+                    _ => None,
+                }
+            }
+
+            /// Mete un valor JSON en el campo de ese nombre; mal tipado, lo
+            /// deja como estaba.
+            fn meter(&mut self, nombre: &str, v: serde_json::Value) {
+                match nombre {
+                    $(
+                        stringify!($campo) => {
+                            if let Ok(ok) = serde_json::from_value(v) {
+                                self.$campo = ok;
+                            }
+                        }
+                    )*
+                    _ => {}
+                }
+            }
+
+            /// Los nombres de campo, para copiarlos de punta a punta.
+            #[allow(dead_code, reason = "aún no lo llama la aplicación")]
+const NOMBRES: &'static [&'static str] = &[$( stringify!($campo) ),*];
+        }
+    };
+}
+
+campos_config!(
+    download_dir,
+    library_dirs,
+    volume,
+    playback_height,
+    video_max_height,
+    video_container,
+    prefer_h264,
+    embed_subs,
+    embed_meta,
+    audio_format,
+    audio_quality,
+    sidebar_visible,
+    sidebar_mode,
+    subtitle_pref,
+    subtitle_style,
+    subscriptions,
+    window_width,
+    window_height,
+    zoom,
+    thumb_size,
+    panel_width,
+    hide_shorts,
+    performance,
+    slow_since,
+    antibot,
+    language,
+    sidebar_open,
+    sidebar_width,
+    account_browser,
+    ytdlp_cache,
+    ytdlp_checked,
+);
+
+serde_config!(
+    download_dir,
+    library_dirs,
+    volume,
+    playback_height,
+    video_max_height,
+    video_container,
+    prefer_h264,
+    embed_subs,
+    embed_meta,
+    audio_format,
+    audio_quality,
+    sidebar_visible,
+    sidebar_mode,
+    subtitle_pref,
+    subtitle_style,
+    subscriptions,
+    window_width,
+    window_height,
+    zoom,
+    thumb_size,
+    panel_width,
+    hide_shorts,
+    performance,
+    slow_since,
+    antibot,
+    language,
+    sidebar_open,
+    sidebar_width,
+    account_browser,
+    ytdlp_cache,
+    ytdlp_checked,
+);
