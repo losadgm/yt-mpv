@@ -2653,6 +2653,8 @@ pub fn spawn_download(
     cmd.process_group(0);
     unsafe {
         cmd.pre_exec(|| {
+            // Sólo Linux tiene `prctl`; en macOS el hijo vive por su cuenta.
+            #[cfg(target_os = "linux")]
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
             Ok(())
         });

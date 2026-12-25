@@ -2885,6 +2885,8 @@ impl State {
         self.trim_timer
             .start(slint::TimerMode::SingleShot, Duration::from_secs(4), || {
                 // SAFETY: `malloc_trim` se puede llamar desde cualquier hilo.
+                // Es de glibc: en macOS el sistema ya devuelve la memoria solo.
+                #[cfg(target_os = "linux")]
                 std::thread::spawn(|| unsafe { libc::malloc_trim(0) });
             });
     }

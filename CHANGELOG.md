@@ -1,5 +1,10 @@
 # Novedades
 
+## 0.3.8
+
+- Compila y pasa las pruebas también en macOS: lo de Linux (`prctl` para que los procesos
+  hijos mueran con la aplicación, `malloc_trim` para devolver memoria) va bajo condición.
+
 ## 0.3.7
 
 - La aplicación se actualiza sola: al abrirla y cada hora mira si hay una versión nueva en

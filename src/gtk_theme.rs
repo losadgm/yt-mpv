@@ -892,6 +892,8 @@ fn spawn_monitor(cmd: &str, args: &[&str], on_change: std::sync::Arc<dyn Fn() + 
         .stderr(Stdio::null());
     unsafe {
         c.pre_exec(|| {
+            // Sólo Linux tiene `prctl`; en macOS el hijo vive por su cuenta.
+            #[cfg(target_os = "linux")]
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
             Ok(())
         });
