@@ -1,5 +1,10 @@
 # Novedades
 
+## 0.3.11
+
+- Nada nuevo: versión para comprobar en un equipo de verdad que la actualización deja
+  la copia de la versión anterior y se reinicia con la nueva.
+
 ## 0.3.10
 
 - La actualización aguanta mejor los imprevistos: se guarda una copia de la versión
