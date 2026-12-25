@@ -3,11 +3,12 @@
 //! El repositorio es público: no hace falta cuenta ni ningún otro programa. Donde se
 //! puede, la versión nueva se instala sola y se usa al volver a abrir.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -17,6 +18,12 @@ const FIRST: Duration = Duration::from_secs(8);
 const EVERY: Duration = Duration::from_secs(3600);
 const ANSWER: Duration = Duration::from_secs(20);
 const DOWNLOAD: Duration = Duration::from_secs(900);
+/// El programa nuevo contesta o se le deja por imposible.
+const PROBE: Duration = Duration::from_secs(10);
+/// Lo que tardan en poder borrarse las descargas a medias de una sesión cerrada.
+const LEFT: Duration = Duration::from_secs(3600);
+/// Marca de los directorios temporales propios, para distinguirlos y poder limpiarlos.
+const PREFIX: &str = ".yt-mpv-update-";
 /// Ocupa unos 30 MB: algo mayor no puede ser la aplicación.
 const LARGEST: u64 = 200 << 20;
 
@@ -40,6 +47,8 @@ pub trait Hub: Send + Sync + std::fmt::Debug {
     fn install(&self, r: &Release) -> Result<(), String>;
     /// Aviso del escritorio. Llama a `chosen` si se pulsa.
     fn announce(&self, version: &str, chosen: Box<dyn FnOnce() + Send>);
+    /// Dónde vive el ejecutable, para poder dejar la descarga a su lado.
+    fn exefolder(&self) -> Option<PathBuf>;
 }
 
 pub enum Ask {
@@ -66,9 +75,12 @@ pub enum Told {
 
 pub fn start(hub: Arc<dyn Hub>, tell: impl Fn(Told) + Send + 'static) -> Sender<Ask> {
     let (tx, rx) = channel();
-    std::thread::Builder::new()
+    let _ = std::thread::Builder::new()
         .name("actualizar".into())
-        .spawn(move || run(&*hub, &rx, &tell, FIRST))
+        .spawn(move || {
+            restos(hub.exefolder());
+            run(&*hub, &rx, &tell, FIRST)
+        })
         .expect("no se pudo crear el hilo de las actualizaciones");
     tx
 }
@@ -84,7 +96,11 @@ fn run(hub: &dyn Hub, rx: &Receiver<Ask>, tell: &dyn Fn(Told), first: Duration) 
         };
         wait = EVERY;
         if matches!(ask, Some(Ask::Install)) {
-            let Some(r) = &found else { continue };
+            // Si ya no hay ninguna (la han retirado), se dice en vez de callar.
+            let Some(r) = &found else {
+                tell(Told::Current);
+                continue;
+            };
             tell(Told::Installing(r.version.clone()));
             match hub.install(r) {
                 Ok(()) => {
@@ -116,9 +132,13 @@ fn run(hub: &dyn Hub, rx: &Receiver<Ask>, tell: &dyn Fn(Told), first: Duration) 
                 }
                 found = Some(r);
             }
-            Ok(_) if asked => tell(Told::Current),
-            Err(e) if asked => tell(Told::Failed(e)),
-            Ok(_) => {}
+            // Lo publicado ya no es más nuevo: lo que se guardó no vale.
+            Ok(_) => {
+                found = None;
+                if asked {
+                    tell(Told::Current);
+                }
+            }
             Err(e) => eprintln!("yt-mpv: no se pudo buscar una versión nueva: {e}"),
         }
     }
@@ -254,16 +274,62 @@ fn check_sum(path: &Path, sum: &str) -> Result<(), String> {
 
 /// Pone un programa en lugar de otro que puede estar abierto.
 fn swap(new: &Path, exe: &Path) -> std::io::Result<()> {
+    let old = old(exe);
+    // Que el contenido esté en el disco antes de que su nombre pase a ser el de la aplicación:
+    // si se va la luz justo después, no queda un programa a medias.
+    std::fs::File::open(new)?.sync_all()?;
     if cfg!(windows) {
-        let old = old(exe);
         let _ = std::fs::remove_file(&old);
         std::fs::rename(exe, &old)?;
-        // Si falla, se deja como estaba.
-        return std::fs::rename(new, exe).inspect_err(|_| {
-            let _ = std::fs::rename(&old, exe);
-        });
+        // Los antivirus retienen un momento el archivo que se acaba de ejecutar.
+        let mut tries = 0;
+        loop {
+            match std::fs::rename(new, exe) {
+                Ok(()) => return Ok(()),
+                Err(e) if tries < 20 => {
+                    tries += 1;
+                    std::thread::sleep(Duration::from_millis(100));
+                    if tries == 20 {
+                        // Se deja como estaba y se dice dónde quedó la copia buena.
+                        return match std::fs::rename(&old, exe) {
+                            Ok(()) => Err(e),
+                            Err(_) => {
+                                Err(std::io::Error::other(format!("se queda {}", old.display())))
+                            }
+                        };
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
     }
+    // Una copia dura del anterior: sin ella, una versión que no arranca no tiene vuelta.
+    let _ = std::fs::hard_link(exe, &old);
     std::fs::rename(new, exe)
+}
+
+/// Borra las descargas a medias que dejó una sesión cerrada antes de tiempo.
+fn restos(carpeta: Option<PathBuf>) {
+    let Some(carpeta) = carpeta else { return };
+    let Ok(entries) = std::fs::read_dir(&carpeta) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !name.starts_with(PREFIX) || e.path().is_symlink() {
+            continue;
+        }
+        let timed_out = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|d| d > LEFT);
+        if timed_out {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 /// Que el programa nuevo se abre aquí y es el que dice ser.
@@ -274,11 +340,41 @@ fn try_out(new: &Path, version: &str) -> Result<(), String> {
         std::fs::set_permissions(new, std::fs::Permissions::from_mode(0o755))
             .map_err(|e| t!("No se pudo preparar la versión nueva: {}", e))?;
     }
-    let said = quiet(new).arg("--version").output();
-    let said = said.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
-    match said {
-        Ok(s) if s == format!("YT-MPV {version}") => Ok(()),
-        _ => Err(t!("La versión nueva no funciona en este equipo. Se queda la actual.").into()),
+    let mut c = quiet(new)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| {
+            t!(
+                "La versión nueva no funciona en este equipo. Se queda la actual: {}",
+                e
+            )
+        })?;
+    let end = Instant::now() + PROBE;
+    loop {
+        match c.try_wait() {
+            Ok(Some(state)) => {
+                let mut said = String::new();
+                if let Some(mut out) = c.stdout.take() {
+                    let _ = out.read_to_string(&mut said);
+                }
+                return match state.code() {
+                    Some(0) if said.trim() == format!("YT-MPV {version}") => Ok(()),
+                    _ => Err(t!(
+                        "La versión nueva no funciona en este equipo. Se queda la actual."
+                    )
+                    .into()),
+                };
+            }
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = c.kill();
+                let _ = c.wait();
+                return Err(t!("La versión nueva se queda colgada. Se queda la actual.").into());
+            }
+        }
     }
 }
 
@@ -291,11 +387,19 @@ impl Hub for GitHub {
         }
         let v = reply.body_mut().read_json();
         let v = v.map_err(|_| t!("GitHub ha contestado algo que no se entiende.").to_owned())?;
-        Ok(read_release(&v, |version| self.file(version)))
+        read_release(&v, |version| self.file(version))
+            .map(Some)
+            .ok_or_else(|| t!("La versión publicada no trae archivo para este equipo.").into())
     }
 
     fn alone(&self) -> bool {
-        !self.packaged()
+        // La copia de rescate (`.anterior`) no se cambia a sí misma: si la versión nueva
+        // fuese mala, la buena desaparecería igual.
+        !self.packaged() && self.exe.extension().is_none_or(|e| e != "anterior")
+    }
+
+    fn exefolder(&self) -> Option<PathBuf> {
+        self.exe.parent().map(Path::to_path_buf)
     }
 
     fn install(&self, r: &Release) -> Result<(), String> {
@@ -306,24 +410,32 @@ impl Hub for GitHub {
             self.exe.parent().unwrap_or(Path::new(".")).to_owned()
         };
         let folder = tempfile::Builder::new()
-            .prefix(".yt-mpv-")
+            .prefix(PREFIX)
             .tempdir_in(folder)
             .map_err(|e| t!("No se puede escribir donde está la aplicación: {}", e))?;
         let new = folder.path().join(&r.file);
         download(&r.url, &new)?;
         check_sum(&new, &r.sum)?;
         if self.packaged() {
-            // El sistema pide la contraseña en su propia ventana.
-            let o = Command::new("pkexec")
+            // El sistema pide la contraseña en su propia ventana. Lo que cuente apt-get va a un
+            // archivo: con tuberías, cerrar la aplicación a media instalación puede cortarlo.
+            let said = folder.path().join("apt.txt");
+            let o = Command::new("/usr/bin/pkexec")
                 .args(["/usr/bin/apt-get", "install", "-y"])
                 .arg(&new)
-                .output()
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(
+                    std::fs::File::create(&said)
+                        .map_err(|e| t!("No se puede escribir donde está la aplicación: {}", e))?,
+                )
+                .status()
                 .map_err(|e| t!("No se pudo pedir permiso para instalar: {}", e))?;
-            return match o.status.code() {
+            return match o.code() {
                 Some(0) => Ok(()),
-                Some(126) => Err(t!("Se ha cancelado la instalación.").into()),
+                Some(126) | Some(127) => Err(t!("Se ha cancelado la instalación.").into()),
                 _ => {
-                    let text = String::from_utf8_lossy(&o.stderr);
+                    let text = std::fs::read_to_string(&said).unwrap_or_default();
                     let last = text.lines().rfind(|l| !l.trim().is_empty());
                     Err(t!(
                         "No se pudo instalar: {}",
@@ -412,10 +524,27 @@ mod tests {
     struct Shelf {
         alone: bool,
         broken: bool,
+        withdrawn: std::sync::atomic::AtomicBool,
+    }
+
+    impl Shelf {
+        fn new(alone: bool, broken: bool) -> Self {
+            Self {
+                alone,
+                broken,
+                withdrawn: std::sync::atomic::AtomicBool::new(false),
+            }
+        }
     }
 
     impl Hub for Shelf {
+        fn exefolder(&self) -> Option<PathBuf> {
+            None
+        }
         fn latest(&self) -> Result<Option<Release>, String> {
+            if self.withdrawn.load(std::sync::atomic::Ordering::SeqCst) {
+                return Ok(None);
+            }
             let x = || "x".to_owned();
             Ok(Some(Release {
                 version: "99.0.0".into(),
@@ -442,7 +571,7 @@ mod tests {
         let told = |alone, broken| {
             let (tx, rx) = channel();
             let (ask, asks) = channel();
-            let hub = Shelf { alone, broken };
+            let hub = Shelf::new(alone, broken);
             std::thread::spawn(move || {
                 run(&hub, &asks, &|t| drop(tx.send(t)), Duration::ZERO);
             });
@@ -481,6 +610,73 @@ mod tests {
         try_out(&new, "9.0.0").unwrap();
         swap(&new, &exe).unwrap();
         assert!(std::fs::read_to_string(&exe).unwrap().contains("9.0.0"));
+    }
+
+    #[test]
+    fn una_version_retirada_no_se_instala() {
+        let (tx, rx) = channel();
+        let (asks, ask) = channel();
+        let hub = std::sync::Arc::new(Shelf::new(false, false));
+        let theirs = hub.clone();
+        std::thread::spawn(move || run(&*theirs, &ask, &|t| drop(tx.send(t)), Duration::ZERO));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Told::New {
+                version: "99.0.0".into(),
+                asked: false
+            }
+        );
+        // La retiran antes de que se pulse «instalar».
+        hub.withdrawn
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        // Quien pulse ahora sabe que ya no la hay, y entonces instalar no instala nada.
+        asks.send(Ask::Check).unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Told::Checking
+        );
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Told::Current
+        );
+        asks.send(Ask::Install).unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Told::Current
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn queda_una_copia_de_la_que_habia() {
+        let dir = tempfile::tempdir().unwrap();
+        let (new, exe) = (dir.path().join("nueva"), dir.path().join("actual"));
+        std::fs::write(&exe, "vieja").unwrap();
+        std::fs::write(&new, "nueva").unwrap();
+        swap(&new, &exe).unwrap();
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "nueva");
+        assert_eq!(std::fs::read_to_string(old(&exe)).unwrap(), "vieja");
+        assert!(!new.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn la_copia_de_rescate_no_se_actualiza_sola() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("yt-mpv.anterior");
+        assert!(!GitHub::new(exe).alone());
+        assert!(GitHub::new(dir.path().join("yt-mpv")).alone());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn una_que_se_cuelga_no_vale() {
+        let dir = tempfile::tempdir().unwrap();
+        let new = dir.path().join("nueva");
+        std::fs::write(&new, "#!/bin/sh\nsleep 60\n").unwrap();
+        let start = Instant::now();
+        assert!(try_out(&new, "9.0.0").is_err());
+        assert!(start.elapsed() < PROBE + Duration::from_secs(5));
     }
 
     /// Con el repositorio de verdad: `cargo test publicada -- --ignored`.

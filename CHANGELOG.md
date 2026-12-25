@@ -1,5 +1,13 @@
 # Novedades
 
+## 0.3.10
+
+- La actualización aguanta mejor los imprevistos: se guarda una copia de la versión
+  anterior (si la nueva no arrancase, se puede volver a ella), se comprueba que el
+  programa nuevo contesta antes de cambiarlo, y el archivo se deja entero en el disco
+  antes del cambio. Si la versión publicada desaparece mientras tanto, se dice en vez de
+  intentar instalarla. Las descargas a medias de una sesión cerrada se borran solas.
+
 ## 0.3.9
 
 - Hay versión para macOS (Apple Silicon): el binario compila y pasa las pruebas allí.
