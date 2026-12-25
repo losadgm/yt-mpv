@@ -161,8 +161,6 @@ pub struct GitHub {
 
 impl GitHub {
     pub fn new(exe: PathBuf) -> Self {
-        // Windows no deja borrar un programa abierto: queda para la siguiente vez.
-        let _ = std::fs::remove_file(old(&exe));
         Self { exe }
     }
 
@@ -275,11 +273,13 @@ fn check_sum(path: &Path, sum: &str) -> Result<(), String> {
 /// Pone un programa en lugar de otro que puede estar abierto.
 fn swap(new: &Path, exe: &Path) -> std::io::Result<()> {
     let old = old(exe);
+    // La copia se pisa en cada actualización, no al arrancar: si la versión nueva
+    // arranca pero luego falla, todavía hay a dónde volver.
+    let _ = std::fs::remove_file(&old);
     // Que el contenido esté en el disco antes de que su nombre pase a ser el de la aplicación:
     // si se va la luz justo después, no queda un programa a medias.
     std::fs::File::open(new)?.sync_all()?;
     if cfg!(windows) {
-        let _ = std::fs::remove_file(&old);
         std::fs::rename(exe, &old)?;
         // Los antivirus retienen un momento el archivo que se acaba de ejecutar.
         let mut tries = 0;
@@ -657,6 +657,25 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "nueva");
         assert_eq!(std::fs::read_to_string(old(&exe)).unwrap(), "vieja");
         assert!(!new.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn la_copia_se_pisa_en_cada_cambio_y_aguanta_el_arranque() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("yt-mpv");
+        std::fs::write(&exe, "uno").unwrap();
+        for texto in ["dos", "tres"] {
+            let new = dir.path().join("nueva");
+            std::fs::write(&new, texto).unwrap();
+            swap(&new, &exe).unwrap();
+            // Arrancar la versión nueva no se lleva la copia.
+            drop(GitHub::new(exe.clone()));
+            assert!(old(&exe).exists());
+            assert_eq!(std::fs::read_to_string(&exe).unwrap(), texto);
+        }
+        // La copia es siempre la de justo antes, nunca una más vieja.
+        assert_eq!(std::fs::read_to_string(old(&exe)).unwrap(), "dos");
     }
 
     #[cfg(unix)]

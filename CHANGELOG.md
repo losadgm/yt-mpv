@@ -1,5 +1,10 @@
 # Novedades
 
+## 0.3.12
+
+- La copia de la versión anterior se conserva hasta la actualización siguiente, en vez
+  de borrarse al arrancar: si la nueva arranca pero luego va mal, todavía hay vuelta atrás.
+
 ## 0.3.11
 
 - Nada nuevo: versión para comprobar en un equipo de verdad que la actualización deja
