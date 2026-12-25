@@ -1,5 +1,10 @@
 # Novedades
 
+## 0.3.9
+
+- Hay versión para macOS (Apple Silicon): el binario compila y pasa las pruebas allí.
+  Para usarlo hace falta \`brew install mpv\`.
+
 ## 0.3.8
 
 - Compila y pasa las pruebas también en macOS: lo de Linux (`prctl` para que los procesos
