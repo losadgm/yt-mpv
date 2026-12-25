@@ -5895,7 +5895,7 @@ dependencies = [
 
 [[package]]
 name = "yt-mpv"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "glow",
  "image",
