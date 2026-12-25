@@ -3056,6 +3056,7 @@ impl State {
         };
         let Some(new) = new else { return };
         self.config.borrow_mut().zoom = new;
+        self.config.borrow().save();
         self.apply_zoom();
     }
 
