@@ -65,7 +65,8 @@ El repositorio es público, y cada versión está en
 - **macOS (Apple Silicon)**: `yt-mpv-macos-aarch64`, con `brew install mpv` antes.
 
 Se compilan en Ubuntu 24.04: hace falta un sistema igual de nuevo, como Debian 13. De momento
-no hay versión para Windows (falta la librería de enlace de libmpv).
+no hay versión para Windows: el código usa cosas de Unix —permisos, `os::unix`, grupos
+de procesos— y además falta la librería de enlace de libmpv.
 
 Al abrirla y cada hora, la aplicación mira si hay versión nueva. El programa suelto se
 actualiza solo, y la nueva se usa al volver a abrirlo. Con el `.deb` hace falta la
@@ -81,7 +82,7 @@ solo cambia yt-dlp.
 2. `git commit`, `git tag vX.Y.Z` y `git push origin main vX.Y.Z`.
 
 GitHub compila, prueba y publica. Linux es obligatorio; macOS y Windows se intentan y una caída
-suya no impide publicar (Windows hoy no enlaza: falta libmpv).
+suya no impide publicar (Windows hoy no compila: la aplicación es de Unix).
 
 ## Partes
 
