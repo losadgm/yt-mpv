@@ -1,5 +1,18 @@
 # Novedades
 
+## 0.3.14
+
+- Un ajuste fijado en una fuente que coincida con el general ya no se pierde al
+  reiniciar: la limpieza de la herencia se hace una sola vez y queda anotada.
+- Aplicar los ajustes de una fuente ya no mueve el interruptor «Priorizar H.264» del
+  panel, que sigue siendo el general; la descarga usa el valor de la fuente.
+- Elegir la misma opción no reescribe el fichero, y un ajuste que no se pueda guardar
+  se avisa en pantalla en vez de quedarse en silencio.
+- El registro de una fuente desaparece cuando se le quita el último ajuste.
+- Los ajustes de la fuente caben en la ventana: sus filas se desplazan dentro de la
+  sección en vez de estirar el menú.
+- «Sin cuenta propia» se conserva como valor en la fuente.
+
 ## 0.3.13
 
 - Ajustes por fuente: en el menú de ajustes, lo que se fija para una fuente manda

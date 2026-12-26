@@ -451,7 +451,7 @@ fn safe_component(s: &str) -> String {
 
 /// Un ajuste que se puede fijar por fuente. La primera opción de cada uno es
 /// siempre «heredado», que quita el valor propio.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Clase {
     SiNo,
     Modo,
@@ -657,6 +657,7 @@ impl State {
         if actual == nuevo {
             return;
         }
+        let mut fallo = false;
         {
             let mut c = self.config.borrow_mut();
             match nuevo {
@@ -669,13 +670,20 @@ impl State {
                     } else {
                         serde_json::Value::from(v)
                     };
-                    c.sources.get_mut(source).meter(a.nombre, json);
+                    if !c.sources.get_mut(source).meter(a.nombre, json) {
+                        fallo = true;
+                    }
                 }
             }
             c.save();
         }
         self.refrescar_fuente();
         self.aplicar_fuente();
+        if fallo {
+            // El valor no entró: el desplegable se repinta con lo que hay de
+            // verdad, pero conviene decirlo.
+            self.toast(t!("No se pudo guardar el ajuste de esta fuente"));
+        }
     }
 
     /// Lleva a la aplicación y al reproductor lo que la fuente tiene puesto.
@@ -4622,13 +4630,18 @@ mod pruebas_ajustes {
         }
     }
 
-    /// Toda opción listada tiene valor: la de sobra, si la hay, cae en el
-    /// guardia de `fuente_cambiada` sin tocar nada.
+    /// Las dos tablas, la de valores y la de opciones, van y vuelven: cada
+    /// opción devuelve su valor y cada valor su opción. Si se desalinean, la
+    /// pestaña guardaría una cosa y enseñaría otra.
     #[test]
-    fn toda_opcion_listada_tiene_valor() {
+    fn las_tablas_van_y_vuelven() {
         for clase in [Clase::SiNo, Clase::Modo, Clase::Altura] {
-            for i in 1..opciones(clase).len() {
-                assert!(valor(clase, i).is_some(), "opción {i} sin valor");
+            for i in 0..opciones(clase).len() {
+                assert_eq!(
+                    opcion(clase, valor(clase, i)),
+                    (i as i32, false),
+                    "opción {i} de {clase:?}"
+                );
             }
         }
     }

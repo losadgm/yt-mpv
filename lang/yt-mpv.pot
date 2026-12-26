@@ -10,265 +10,265 @@ msgstr ""
 msgid "Ampliar"
 msgstr ""
 
-#: ui/app.slint:566
+#: ui/app.slint:570
 msgid "Plegar la barra lateral"
 msgstr ""
 
-#: ui/app.slint:566
+#: ui/app.slint:570
 msgid "Desplegar la barra lateral"
 msgstr ""
 
-#: ui/app.slint:576
+#: ui/app.slint:580
 msgid "Atrás (Alt+←)"
 msgstr ""
 
-#: ui/app.slint:584 ui/sidebar.slint:169
+#: ui/app.slint:588 ui/sidebar.slint:169
 msgid "Inicio"
 msgstr ""
 
-#: ui/app.slint:597
+#: ui/app.slint:601
 msgid "Busca en YouTube o pega un enlace…"
 msgstr ""
 
-#: ui/app.slint:611
+#: ui/app.slint:615
 msgid "Pegar y abrir"
 msgstr ""
 
-#: ui/app.slint:621
+#: ui/app.slint:625
 msgid "Buscar o abrir el enlace (Intro)"
 msgstr ""
 
-#: ui/app.slint:634
+#: ui/app.slint:638
 msgid "Canal y vídeos relacionados"
 msgstr ""
 
-#: ui/app.slint:649
+#: ui/app.slint:653
 #, rust-format
 msgid "Descargas ({} en curso)"
 msgstr ""
 
-#: ui/app.slint:649
+#: ui/app.slint:653
 msgid "Descargar"
 msgstr ""
 
-#: ui/app.slint:663
+#: ui/app.slint:667
 msgid "Menú principal"
 msgstr ""
 
-#: ui/app.slint:702
+#: ui/app.slint:706
 msgid "Cuenta de Google"
 msgstr ""
 
-#: ui/app.slint:709
+#: ui/app.slint:713
 msgid "Sesión iniciada"
 msgstr ""
 
-#: ui/app.slint:717
+#: ui/app.slint:721
 msgid "Salir"
 msgstr ""
 
-#: ui/app.slint:719
+#: ui/app.slint:723
 msgid "Cerrar sesión en esta app (no en el navegador)"
 msgstr ""
 
-#: ui/app.slint:729
+#: ui/app.slint:733
 msgid "Iniciar sesión con Google…"
 msgstr ""
 
-#: ui/app.slint:744
+#: ui/app.slint:748
 msgid "Idioma"
 msgstr ""
 
-#: ui/app.slint:761
+#: ui/app.slint:765
 msgid "Texto e iconos"
 msgstr ""
 
-#: ui/app.slint:767
+#: ui/app.slint:771
 msgid "Miniaturas"
 msgstr ""
 
-#: ui/app.slint:778 ui/app.slint:787
+#: ui/app.slint:782 ui/app.slint:791
 msgid "Mostrar Shorts"
 msgstr ""
 
-#: ui/app.slint:801 ui/browse.slint:512 ui/panel.slint:194
+#: ui/app.slint:805 ui/browse.slint:512 ui/panel.slint:195
 msgid "Vídeo"
 msgstr ""
 
-#: ui/app.slint:806 src/main.rs:514
+#: ui/app.slint:810 src/main.rs:514
 msgid "Automático"
 msgstr ""
 
-#: ui/app.slint:806 ui/panel.slint:223 ui/panel.slint:225
+#: ui/app.slint:810 ui/panel.slint:224 ui/panel.slint:226
 msgid "Calidad"
 msgstr ""
 
-#: ui/app.slint:806 src/main.rs:515
+#: ui/app.slint:810 src/main.rs:515
 msgid "Ligero"
 msgstr ""
 
-#: ui/app.slint:811
+#: ui/app.slint:815
 msgid "VP9 hasta 1080p y el mejor escalado."
 msgstr ""
 
-#: ui/app.slint:812
+#: ui/app.slint:816
 msgid "Para equipos modestos: H.264 hasta 720p y escalado sencillo."
 msgstr ""
 
-#: ui/app.slint:813
+#: ui/app.slint:817
 msgid "Calidad alta; pasa a ligero si el equipo no da abasto."
 msgstr ""
 
-#: ui/app.slint:829 ui/app.slint:845 src/main.rs:470
+#: ui/app.slint:833 ui/app.slint:849 src/main.rs:470
 msgid "Protección contra bloqueos"
 msgstr ""
 
-#: ui/app.slint:834
+#: ui/app.slint:838
 msgid "Descargando (~50 MB)…"
 msgstr ""
 
-#: ui/app.slint:835
+#: ui/app.slint:839
 msgid "Evita los «no eres un robot» y los cortes; gasta más RAM."
 msgstr ""
 
-#: ui/app.slint:875
+#: ui/app.slint:879
 msgid "Ajustes de esta fuente"
 msgstr ""
 
-#: ui/app.slint:912
+#: ui/app.slint:927
 msgid "Se aplican al abrir el siguiente vídeo; el modo de dibujo, al momento."
 msgstr ""
 
-#: ui/app.slint:919
+#: ui/app.slint:934
 msgid "Apariencia de los subtítulos…"
 msgstr ""
 
-#: ui/app.slint:928
+#: ui/app.slint:943
 msgid "Abrir carpeta de descargas"
 msgstr ""
 
-#: ui/app.slint:936
+#: ui/app.slint:951
 msgid "Borrar historial"
 msgstr ""
 
-#: ui/app.slint:944
+#: ui/app.slint:959
 msgid "Actualizar yt-dlp"
 msgstr ""
 
-#: ui/app.slint:962
+#: ui/app.slint:977
 msgid "Acerca de YT-MPV"
 msgstr ""
 
-#: ui/app.slint:1279
+#: ui/app.slint:1295
 msgid "Iniciar sesión con Google"
 msgstr ""
 
-#: ui/app.slint:1285
+#: ui/app.slint:1301
 msgid "En el móvil o en cualquier navegador, abre google.com/device e introduce este código. Verás tus recomendaciones («Para ti») y tus suscripciones."
 msgstr ""
 
-#: ui/app.slint:1299
+#: ui/app.slint:1315
 msgid "Pidiendo código…"
 msgstr ""
 
-#: ui/app.slint:1312 ui/widgets.slint:275
+#: ui/app.slint:1328 ui/widgets.slint:275
 msgid "Copiar"
 msgstr ""
 
-#: ui/app.slint:1326
+#: ui/app.slint:1342
 msgid "Esperando a que lo confirmes…"
 msgstr ""
 
-#: ui/app.slint:1343
+#: ui/app.slint:1359
 msgid "Abrir google.com/device"
 msgstr ""
 
-#: ui/app.slint:1349
+#: ui/app.slint:1365
 msgid "Pedir otro código"
 msgstr ""
 
-#: ui/app.slint:1354
+#: ui/app.slint:1370
 msgid "Tu contraseña sólo la ve Google. En tu cuenta el permiso aparece como «YouTube on TV»; puedes quitarlo allí o cerrando la sesión aquí."
 msgstr ""
 
-#: ui/app.slint:1362
+#: ui/app.slint:1378
 msgid "Ocultar navegadores"
 msgstr ""
 
-#: ui/app.slint:1362
+#: ui/app.slint:1378
 msgid "Usar la sesión de un navegador de este equipo…"
 msgstr ""
 
-#: ui/app.slint:1367
+#: ui/app.slint:1383
 msgid "Hace falta para ver vídeos con restricción de edad o para miembros. Entra en youtube.com con tu cuenta en ese navegador y elígelo aquí; sólo se copian las cookies de youtube.com."
 msgstr ""
 
-#: ui/app.slint:1373
+#: ui/app.slint:1389
 msgid "No se ha encontrado ningún navegador compatible (Firefox, Chrome, Chromium, Brave, Edge, Vivaldi u Opera)."
 msgstr ""
 
-#: ui/app.slint:1388
+#: ui/app.slint:1404
 msgid "Leyendo la sesión del navegador…"
 msgstr ""
 
-#: ui/app.slint:1404
+#: ui/app.slint:1420
 msgid "Abrir youtube.com para entrar"
 msgstr ""
 
-#: ui/app.slint:1412 ui/app.slint:1491 ui/panel.slint:539
+#: ui/app.slint:1428 ui/app.slint:1507 ui/panel.slint:541
 msgid "Cancelar"
 msgstr ""
 
-#: ui/app.slint:1448
+#: ui/app.slint:1464
 msgid "¿Activar la protección contra bloqueos?"
 msgstr ""
 
-#: ui/app.slint:1455
+#: ui/app.slint:1471
 msgid "YouTube a veces pide confirmar que no eres un robot o corta los vídeos (error 403). Para evitarlo, YT-MPV puede ejecutar el código antirrobots de YouTube en un navegador simulado, como hace su web."
 msgstr ""
 
-#: ui/app.slint:1468
+#: ui/app.slint:1484
 msgid "Lo que cuesta:"
 msgstr ""
 
-#: ui/app.slint:1474
+#: ui/app.slint:1490
 msgid "• Sólo actúa cuando YouTube bloquea un vídeo. Entonces usa unos 80 MB más de RAM durante un momento (se liberan enseguida) y ese vídeo tarda unos segundos más en empezar.\n• Descarga un programa de unos 50 MB (bgutil-pot, de código abierto), que se borra al desactivarla."
 msgstr ""
 
-#: ui/app.slint:1482
+#: ui/app.slint:1498
 msgid "Puedes desactivarla cuando quieras en el menú."
 msgstr ""
 
-#: ui/app.slint:1496
+#: ui/app.slint:1512
 msgid "Descargar y activar"
 msgstr ""
 
-#: ui/app.slint:1544
+#: ui/app.slint:1560
 #, rust-format
 msgid "Versión {}"
 msgstr ""
 
-#: ui/app.slint:1550
+#: ui/app.slint:1566
 msgid "Reproductor y descargador ligero de YouTube.\nProyecto personal sin ánimo de lucro."
 msgstr ""
 
-#: ui/app.slint:1559
+#: ui/app.slint:1575
 msgid "no instalado"
 msgstr ""
 
-#: ui/app.slint:1560
+#: ui/app.slint:1576
 msgid "disponible"
 msgstr ""
 
-#: ui/app.slint:1560
+#: ui/app.slint:1576
 msgid "no encontrado"
 msgstr ""
 
-#: ui/app.slint:1561
+#: ui/app.slint:1577
 msgid "Interfaz: Slint · Tema GTK del sistema"
 msgstr ""
 
-#: ui/app.slint:1571
+#: ui/app.slint:1587
 msgid "Cerrar"
 msgstr ""
 
@@ -292,7 +292,7 @@ msgstr ""
 msgid "Se cargará sola cuando vuelva la conexión. Mientras, puedes ver lo que tienes descargado."
 msgstr ""
 
-#: ui/browse.slint:446 ui/panel.slint:183 ui/player.slint:257
+#: ui/browse.slint:446 ui/panel.slint:184 ui/player.slint:257
 msgid "Reintentar"
 msgstr ""
 
@@ -332,160 +332,160 @@ msgstr ""
 msgid "Cambiar…"
 msgstr ""
 
-#: ui/panel.slint:123
+#: ui/panel.slint:124
 msgid "yt-dlp no está instalado. Es necesario para reproducir y descargar vídeos."
 msgstr ""
 
-#: ui/panel.slint:124
+#: ui/panel.slint:125
 #, rust-format
 msgid "El yt-dlp del sistema ({}) es demasiado antiguo y ya no funciona con YouTube. Instala la versión actual para esta app (no cambia la del sistema)."
 msgstr ""
 
-#: ui/panel.slint:125
+#: ui/panel.slint:126
 msgid "Instalar"
 msgstr ""
 
-#: ui/panel.slint:130
+#: ui/panel.slint:131
 msgid "Falta ffmpeg: hace falta para unir vídeo y audio y para convertir formatos. Instálalo con «sudo apt install ffmpeg»."
 msgstr ""
 
-#: ui/panel.slint:157
+#: ui/panel.slint:158
 msgid "Ningún vídeo cargado"
 msgstr ""
 
-#: ui/panel.slint:158
+#: ui/panel.slint:159
 msgid "Obteniendo formatos…"
 msgstr ""
 
-#: ui/panel.slint:159
+#: ui/panel.slint:160
 msgid "No se pudo obtener la información"
 msgstr ""
 
-#: ui/panel.slint:169
+#: ui/panel.slint:170
 msgid "Pega un enlace para ver las opciones de descarga."
 msgstr ""
 
-#: ui/panel.slint:195
+#: ui/panel.slint:196
 msgid "Audio"
 msgstr ""
 
-#: ui/panel.slint:196
+#: ui/panel.slint:197
 msgid "Formatos"
 msgstr ""
 
-#: ui/panel.slint:197
+#: ui/panel.slint:198
 msgid "Descargas"
 msgstr ""
 
-#: ui/panel.slint:233 ui/panel.slint:236 ui/panel.slint:329
+#: ui/panel.slint:234 ui/panel.slint:237 ui/panel.slint:331
 msgid "Formato"
 msgstr ""
 
-#: ui/panel.slint:244 ui/panel.slint:248
+#: ui/panel.slint:245 ui/panel.slint:249
 msgid "Priorizar H.264"
 msgstr ""
 
-#: ui/panel.slint:245
+#: ui/panel.slint:246
 msgid "Más compatible con reproductores antiguos (máx. 1080p)"
 msgstr ""
 
-#: ui/panel.slint:254 ui/panel.slint:259 ui/player.slint:452
+#: ui/panel.slint:256 ui/panel.slint:261 ui/player.slint:452
 msgid "Subtítulos"
 msgstr ""
 
-#: ui/panel.slint:255
+#: ui/panel.slint:257
 msgid "Este vídeo no tiene subtítulos"
 msgstr ""
 
-#: ui/panel.slint:256
+#: ui/panel.slint:258
 msgid "Incluidos los generados por YouTube"
 msgstr ""
 
-#: ui/panel.slint:256
+#: ui/panel.slint:258
 msgid "Sin ffmpeg solo se pueden guardar aparte"
 msgstr ""
 
-#: ui/panel.slint:268
+#: ui/panel.slint:270
 msgid "Solo los subtítulos"
 msgstr ""
 
-#: ui/panel.slint:269
+#: ui/panel.slint:271
 msgid "Archivo .srt aparte, sin descargar el vídeo"
 msgstr ""
 
-#: ui/panel.slint:271
+#: ui/panel.slint:273
 msgid "Guardar .srt"
 msgstr ""
 
-#: ui/panel.slint:277 ui/panel.slint:281
+#: ui/panel.slint:279 ui/panel.slint:283
 msgid "Metadatos y miniatura"
 msgstr ""
 
-#: ui/panel.slint:297
+#: ui/panel.slint:299
 msgid "Descargar vídeo"
 msgstr ""
 
-#: ui/panel.slint:331
+#: ui/panel.slint:333
 msgid "Formato de audio"
 msgstr ""
 
-#: ui/panel.slint:342
+#: ui/panel.slint:344
 msgid "Calidad de audio"
 msgstr ""
 
-#: ui/panel.slint:350 ui/panel.slint:354
+#: ui/panel.slint:352 ui/panel.slint:356
 msgid "Metadatos y carátula"
 msgstr ""
 
-#: ui/panel.slint:370
+#: ui/panel.slint:372
 msgid "Descargar audio"
 msgstr ""
 
-#: ui/panel.slint:388
+#: ui/panel.slint:390
 msgid "Cargando formatos…"
 msgstr ""
 
-#: ui/panel.slint:388
+#: ui/panel.slint:390
 msgid "Sin formatos disponibles"
 msgstr ""
 
-#: ui/panel.slint:454
+#: ui/panel.slint:456
 msgid "Formato solo de vídeo: se añadirá la mejor pista de audio."
 msgstr ""
 
-#: ui/panel.slint:454
+#: ui/panel.slint:456
 msgid "Formato solo de vídeo: sin ffmpeg se descargará sin audio."
 msgstr ""
 
-#: ui/panel.slint:465
+#: ui/panel.slint:467
 msgid "Descargar formato"
 msgstr ""
 
-#: ui/panel.slint:485
+#: ui/panel.slint:487
 msgid "Sin descargas"
 msgstr ""
 
-#: ui/panel.slint:486
+#: ui/panel.slint:488
 msgid "Las descargas que inicies aparecerán aquí."
 msgstr ""
 
-#: ui/panel.slint:547
+#: ui/panel.slint:549
 msgid "Abrir"
 msgstr ""
 
-#: ui/panel.slint:555
+#: ui/panel.slint:557
 msgid "Mostrar en la carpeta"
 msgstr ""
 
-#: ui/panel.slint:563
+#: ui/panel.slint:565
 msgid "Quitar de la lista"
 msgstr ""
 
-#: ui/panel.slint:586
+#: ui/panel.slint:588
 msgid "Abrir carpeta"
 msgstr ""
 
-#: ui/panel.slint:593
+#: ui/panel.slint:595
 msgid "Limpiar terminadas"
 msgstr ""
 
@@ -701,7 +701,7 @@ msgstr ""
 msgid "Has rechazado el permiso en Google."
 msgstr ""
 
-#: src/account.rs:106 src/main.rs:3247
+#: src/account.rs:106 src/main.rs:3293
 msgid "El código ha caducado: pide otro."
 msgstr ""
 
@@ -792,11 +792,11 @@ msgstr ""
 msgid "Esto no se puede reproducir o descargar así."
 msgstr ""
 
-#: src/fail.rs:215 src/main.rs:2594
+#: src/fail.rs:215 src/main.rs:2640
 msgid "Subtítulos limitados por el servicio; descargando sin ellos…"
 msgstr ""
 
-#: src/fail.rs:218 src/main.rs:2597
+#: src/fail.rs:218 src/main.rs:2643
 msgid "Subtítulos no disponibles; descargando sin ellos…"
 msgstr ""
 
@@ -859,347 +859,351 @@ msgstr ""
 msgid "No"
 msgstr ""
 
-#: src/main.rs:598
+#: src/main.rs:609
 msgid "Propio de esta fuente"
 msgstr ""
 
-#: src/main.rs:600
+#: src/main.rs:611
 #, rust-format
 msgid "Heredado: {}"
 msgstr ""
 
-#: src/main.rs:660
+#: src/main.rs:685
+msgid "No se pudo guardar el ajuste de esta fuente"
+msgstr ""
+
+#: src/main.rs:706
 msgid "sí"
 msgstr ""
 
-#: src/main.rs:662
+#: src/main.rs:708
 msgid "no"
 msgstr ""
 
-#: src/main.rs:666
+#: src/main.rs:712
 msgid "calidad"
 msgstr ""
 
-#: src/main.rs:667
+#: src/main.rs:713
 msgid "ligero"
 msgstr ""
 
-#: src/main.rs:668
+#: src/main.rs:714
 msgid "automático"
 msgstr ""
 
-#: src/main.rs:670
+#: src/main.rs:716
 msgid "la mejor disponible"
 msgstr ""
 
-#: src/main.rs:804
+#: src/main.rs:850
 msgid "Espera a que termine de instalarse yt-dlp"
 msgstr ""
 
-#: src/main.rs:806
+#: src/main.rs:852
 msgid "Primero instala yt-dlp desde el panel de descargas"
 msgstr ""
 
-#: src/main.rs:863
+#: src/main.rs:909
 msgid "Sin conexión: se reproduce el audio que descargaste"
 msgstr ""
 
-#: src/main.rs:869
+#: src/main.rs:915
 msgid "Sin conexión a Internet. Este vídeo no está descargado: podrás verlo cuando vuelva la conexión."
 msgstr ""
 
-#: src/main.rs:1401
+#: src/main.rs:1447
 msgid "Ninguno"
 msgstr ""
 
-#: src/main.rs:1453
+#: src/main.rs:1499
 msgid "Desactivados"
 msgstr ""
 
-#: src/main.rs:1516
+#: src/main.rs:1562
 msgid "Volver"
 msgstr ""
 
-#: src/main.rs:1589
+#: src/main.rs:1635
 msgid "Protección contra bloqueos activada."
 msgstr ""
 
-#: src/main.rs:1594
+#: src/main.rs:1640
 #, rust-format
 msgid "No se pudo activar la protección contra bloqueos: {}"
 msgstr ""
 
-#: src/main.rs:1740
+#: src/main.rs:1786
 #, rust-format
 msgid "No se pudieron cargar los subtítulos: {}"
 msgstr ""
 
-#: src/main.rs:1789 src/ytdlp.rs:755
+#: src/main.rs:1835 src/ytdlp.rs:755
 msgid "subtítulos vacíos o no válidos"
 msgstr ""
 
-#: src/main.rs:1842
+#: src/main.rs:1888
 msgid "YouTube no deja descargar ahora la traducción automática (error 429): se muestran los subtítulos generados en el idioma original."
 msgstr ""
 
-#: src/main.rs:1845
+#: src/main.rs:1891
 #, rust-format
 msgid "No se pudieron descargar los subtítulos: {}"
 msgstr ""
 
-#: src/main.rs:1894
+#: src/main.rs:1940
 #, rust-format
 msgid "Subtítulos · {}"
 msgstr ""
 
-#: src/main.rs:1901
+#: src/main.rs:1947
 #, rust-format
 msgid "Subtítulos guardados: {}"
 msgstr ""
 
-#: src/main.rs:1903
+#: src/main.rs:1949
 #, rust-format
 msgid "No se pudieron guardar los subtítulos: {}"
 msgstr ""
 
-#: src/main.rs:1960
+#: src/main.rs:2006
 msgid "El directo ha terminado."
 msgstr ""
 
-#: src/main.rs:1981
+#: src/main.rs:2027
 msgid "El directo se ha interrumpido"
 msgstr ""
 
-#: src/main.rs:2016
+#: src/main.rs:2062
 msgid "Se ha cortado la conexión con YouTube."
 msgstr ""
 
-#: src/main.rs:2112
+#: src/main.rs:2158
 msgid "No se pudo reproducir este directo recién terminado. Mientras YouTube lo procesa puede fallar: prueba de nuevo en un rato."
 msgstr ""
 
-#: src/main.rs:2242 src/nav.rs:87
+#: src/main.rs:2288 src/nav.rs:87
 msgid "En directo"
 msgstr ""
 
-#: src/main.rs:2288 src/main.rs:3097
+#: src/main.rs:2334 src/main.rs:3143
 msgid "Mejor disponible"
 msgstr ""
 
-#: src/main.rs:2403
+#: src/main.rs:2449
 msgid "Conexión recuperada"
 msgstr ""
 
-#: src/main.rs:2412
+#: src/main.rs:2458
 msgid "Sin conexión a Internet: no se puede descargar ahora"
 msgstr ""
 
-#: src/main.rs:2416
+#: src/main.rs:2462
 msgid "No hay ningún vídeo cargado"
 msgstr ""
 
-#: src/main.rs:2455
+#: src/main.rs:2501
 msgid "El servicio de subtítulos está limitando peticiones: se descargará sin ellos."
 msgstr ""
 
-#: src/main.rs:2459
+#: src/main.rs:2505
 #, rust-format
 msgid "Descargando «{}»"
 msgstr ""
 
-#: src/main.rs:2477
+#: src/main.rs:2523
 msgid "Preparando…"
 msgstr ""
 
-#: src/main.rs:2599
+#: src/main.rs:2645
 msgid "Reintentando con tu cuenta…"
 msgstr ""
 
-#: src/main.rs:2600
+#: src/main.rs:2646
 msgid "Reintentando con otro método…"
 msgstr ""
 
-#: src/main.rs:2660
+#: src/main.rs:2706
 msgid "Vídeo: "
 msgstr ""
 
-#: src/main.rs:2670
+#: src/main.rs:2716
 #, rust-format
 msgid "{} % · {} de {}"
 msgstr ""
 
-#: src/main.rs:2693
+#: src/main.rs:2739
 msgid "Uniendo vídeo y audio…"
 msgstr ""
 
-#: src/main.rs:2694
+#: src/main.rs:2740
 msgid "Extrayendo y convirtiendo el audio…"
 msgstr ""
 
-#: src/main.rs:2695
+#: src/main.rs:2741
 msgid "Añadiendo la miniatura…"
 msgstr ""
 
-#: src/main.rs:2696
+#: src/main.rs:2742
 msgid "Escribiendo metadatos…"
 msgstr ""
 
-#: src/main.rs:2697
+#: src/main.rs:2743
 msgid "Incrustando subtítulos…"
 msgstr ""
 
-#: src/main.rs:2698
+#: src/main.rs:2744
 msgid "Convirtiendo el vídeo…"
 msgstr ""
 
-#: src/main.rs:2699
+#: src/main.rs:2745
 msgid "Finalizando…"
 msgstr ""
 
-#: src/main.rs:2700
+#: src/main.rs:2746
 msgid "Corrigiendo el contenedor…"
 msgstr ""
 
-#: src/main.rs:2701
+#: src/main.rs:2747
 msgid "Procesando…"
 msgstr ""
 
-#: src/main.rs:2720
+#: src/main.rs:2766
 msgid "Descarga completada"
 msgstr ""
 
-#: src/main.rs:2743
+#: src/main.rs:2789
 msgid "sin subtítulos"
 msgstr ""
 
-#: src/main.rs:2747
+#: src/main.rs:2793
 #, rust-format
 msgid "Descarga completada: «{}»"
 msgstr ""
 
-#: src/main.rs:2768
+#: src/main.rs:2814
 #, rust-format
 msgid "La descarga ha fallado: {}"
 msgstr ""
 
-#: src/main.rs:2774 src/main.rs:4415
+#: src/main.rs:2820 src/main.rs:4472
 msgid "Cancelada"
 msgstr ""
 
-#: src/main.rs:2874
+#: src/main.rs:2920
 msgid "Descargando yt-dlp…"
 msgstr ""
 
-#: src/main.rs:2877
+#: src/main.rs:2923
 #, rust-format
 msgid "No se pudo instalar yt-dlp: {}"
 msgstr ""
 
-#: src/main.rs:2880
+#: src/main.rs:2926
 msgid "yt-dlp instalado correctamente"
 msgstr ""
 
-#: src/main.rs:2895
+#: src/main.rs:2941
 msgid "Buscando actualizaciones de yt-dlp…"
 msgstr ""
 
-#: src/main.rs:2900
+#: src/main.rs:2946
 #, rust-format
 msgid "No se pudo actualizar: {}"
 msgstr ""
 
-#: src/main.rs:2948 src/main.rs:2949
+#: src/main.rs:2994 src/main.rs:2995
 msgid "Buscando actualizaciones…"
 msgstr ""
 
-#: src/main.rs:2952
+#: src/main.rs:2998
 #, rust-format
 msgid "Actualizar a la versión {}"
 msgstr ""
 
-#: src/main.rs:2954
+#: src/main.rs:3000
 #, rust-format
 msgid "Hay una versión nueva, la {}. Se instala desde el menú."
 msgstr ""
 
-#: src/main.rs:2971
+#: src/main.rs:3017
 msgid "Tienes la última versión."
 msgstr ""
 
-#: src/main.rs:2974
+#: src/main.rs:3020
 #, rust-format
 msgid "Instalando la versión {}…"
 msgstr ""
 
-#: src/main.rs:2975
+#: src/main.rs:3021
 #, rust-format
 msgid "Descargando la versión {}…"
 msgstr ""
 
-#: src/main.rs:2980
+#: src/main.rs:3026
 #, rust-format
 msgid "Reiniciar con la versión {}"
 msgstr ""
 
-#: src/main.rs:2983
+#: src/main.rs:3029
 #, rust-format
 msgid "Versión {} instalada. Se usará al volver a abrir; en el menú puedes reiniciar ya."
 msgstr ""
 
-#: src/main.rs:3183
+#: src/main.rs:3229
 msgid "El equipo no da abasto: se usa el modo ligero (H.264 hasta 720p). Puedes cambiarlo en el menú."
 msgstr ""
 
-#: src/main.rs:3235
+#: src/main.rs:3281
 msgid "Sesión iniciada con tu cuenta de Google"
 msgstr ""
 
-#: src/main.rs:3308
+#: src/main.rs:3354
 msgid "YouTube ya no acepta la sesión: vuelve a iniciarla desde el menú"
 msgstr ""
 
-#: src/main.rs:3325
+#: src/main.rs:3371
 msgid "Primero hay que instalar yt-dlp (panel de descargas)."
 msgstr ""
 
-#: src/main.rs:3344
+#: src/main.rs:3390
 #, rust-format
 msgid "Sesión iniciada con tu cuenta de {}"
 msgstr ""
 
-#: src/main.rs:3534
+#: src/main.rs:3580
 msgid "Traducir a otro idioma…"
 msgstr ""
 
-#: src/main.rs:3535
+#: src/main.rs:3581
 msgid "Apariencia…"
 msgstr ""
 
-#: src/main.rs:3721
+#: src/main.rs:3767
 #, rust-format
 msgid "YT-MPV no ha podido arrancar:\n\n{}\n\n(Guardado en {})"
 msgstr ""
 
-#: src/main.rs:3842
+#: src/main.rs:3888
 #, rust-format
 msgid "No se pudo iniciar mpv: {}"
 msgstr ""
 
-#: src/main.rs:4043
+#: src/main.rs:4089
 #, rust-format
 msgid "No se pudo inicializar el vídeo: {}"
 msgstr ""
 
-#: src/main.rs:4081
+#: src/main.rs:4127
 #, rust-format
 msgid "El renderizador no admite OpenGL: {}"
 msgstr ""
 
-#: src/main.rs:4376
+#: src/main.rs:4433
 msgid "Carpeta de descargas"
 msgstr ""
 
-#: src/main.rs:4384
+#: src/main.rs:4441
 msgid "No hay ningún selector de carpetas disponible (portal XDG o zenity)"
 msgstr ""
 

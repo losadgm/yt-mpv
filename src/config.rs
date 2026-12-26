@@ -207,7 +207,8 @@ fn rellenar(mut self, d: &SourceCfg) -> SourceCfg {
                 self
             }
 
-            /// Los valores por omisión de la fuente, como configuración.
+            /// El ajuste general entero, como registro: es contra lo que se
+            /// resuelve una fuente. `source` aún no cambia nada.
             fn del_alma(c: &Config, source: SourceId) -> SourceCfg {
                 let _ = source;
                 SourceCfg { $( $campo: Some(c.$campo.clone()), )* }
@@ -993,6 +994,28 @@ mod pruebas_fuente {
             .sources
             .get_mut(SourceId::V1)
             .meter("inventado", true.into()));
+    }
+
+    /// «Sin cuenta propia» es un valor, no un hueco: aguanta el viaje.
+    #[test]
+    fn la_cuenta_sin_cuenta_va_y_vuelve() {
+        let mut cfg = Config {
+            account_browser: Some(("perfil".into(), "ruta".into())),
+            ..Config::default()
+        };
+        cfg.sources.get_mut(SourceId::V1).account_browser = Some(None);
+        let texto = serde_json::to_string(&cfg).unwrap();
+        let vuelta: Config = serde_json::from_str(&texto).unwrap();
+        assert_eq!(vuelta.crudo_de(SourceId::V1).account_browser, Some(None));
+        assert!(vuelta
+            .crudo_de(SourceId::V1)
+            .crudo("account_browser")
+            .is_some());
+        let con_cuenta = Config::de_texto(&texto);
+        assert_eq!(
+            con_cuenta.crudo_de(SourceId::V1).account_browser,
+            Some(None)
+        );
     }
 
     /// La sección sobrevive a guardar y volver a cargar.
