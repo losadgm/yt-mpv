@@ -553,22 +553,32 @@ fn opcion(clase: Clase, actual: Option<i64>) -> (i32, bool) {
 }
 
 impl State {
-    /// Lo que la fuente fija de ese campo, sin resolver.
-    fn propio(&self, cfg: &crate::config::SourceCfg, a: &Ajuste) -> Option<i64> {
-        let c = cfg;
-        match a.nombre {
-            "antibot" => c.antibot.map(i64::from),
-            "performance" => c.performance.map(i64::from),
-            "prefer_h264" => c.prefer_h264.map(i64::from),
-            "embed_subs" => c.embed_subs.map(i64::from),
-            "video_max_height" => c.video_max_height.map(i64::from),
-            _ => None,
-        }
+    /// Lo que la fuente fija de ese campo, sin resolver. El `match` tiene que
+    /// cubrir todos los nombres de `AJUSTES`. Fuera va `Some` si el nombre es
+    /// un campo conocido: así la comprobación de abajo sirve de algo.
+    fn propio_de(cfg: &crate::config::SourceCfg, nombre: &str) -> Option<Option<i64>> {
+        Some(match nombre {
+            "antibot" => cfg.antibot.map(i64::from),
+            "performance" => cfg.performance.map(i64::from),
+            "prefer_h264" => cfg.prefer_h264.map(i64::from),
+            "embed_subs" => cfg.embed_subs.map(i64::from),
+            "video_max_height" => cfg.video_max_height.map(i64::from),
+            _ => return None,
+        })
     }
 
-    /// Lo que vale el campo ya resuelto contra el ajuste general.
+    /// Lo que la fuente fija de ese campo, sin resolver.
+    fn propio(&self, cfg: &crate::config::SourceCfg, a: &Ajuste) -> Option<i64> {
+        let campo = Self::propio_de(cfg, a.nombre);
+        debug_assert!(campo.is_some(), "ajuste sin campo: {}", a.nombre);
+        campo.flatten()
+    }
+
+    /// Lo que vale el campo ya resuelto contra el ajuste general. Los de sí/no
+    /// valen sí mientras no se diga otra cosa, igual que al aplicarlos.
     fn efectivo(&self, cfg: &crate::config::SourceCfg, a: &Ajuste) -> i64 {
-        self.propio(cfg, a).unwrap_or(0)
+        self.propio(cfg, a)
+            .unwrap_or(i64::from(a.clase == Clase::SiNo))
     }
 
     /// Vuelve a pintar la sección con lo que hay guardado.
@@ -588,9 +598,10 @@ impl State {
             let efectivo = self.efectivo(&resuelto, a);
             if fuera {
                 // Un valor que no está en la lista se añade, para no perderlo.
+                let puesto = self.efectivo(&crudo, a);
                 opciones.push(match a.clase {
-                    Clase::Altura => format!("{efectivo}p").into(),
-                    _ => efectivo.to_string().into(),
+                    Clase::Altura => format!("{puesto}p").into(),
+                    _ => puesto.to_string().into(),
                 });
                 current = opciones.len() as i32 - 1;
             }
@@ -612,6 +623,17 @@ impl State {
         app.set_source_available(true);
     }
 
+    /// Cambia la fuente abierta y repinta lo que depende de ella.
+    #[allow(dead_code, reason = "aún se abre siempre la misma fuente")]
+    fn cambiar_fuente(&self, source: crate::ids::SourceId) {
+        if self.source.get() == source {
+            return;
+        }
+        self.source.set(source);
+        self.refrescar_fuente();
+        self.aplicar_fuente();
+    }
+
     /// Fija o vuelve a heredar un ajuste de la fuente abierta.
     fn fuente_cambiada(&self, indice: i32, opcion: i32) {
         let Some(a) = usize::try_from(indice).ok().and_then(|i| AJUSTES.get(i)) else {
@@ -620,10 +642,24 @@ impl State {
         if opcion < 0 {
             return;
         }
+        // La última opción puede ser un valor de fuera de la lista: entonces
+        // no hay nada que cambiar, porque ya es el que está guardado.
+        if opcion >= opciones(a.clase).len() as i32 {
+            return;
+        }
         let source = self.source.get();
+        let nuevo = valor(a.clase, opcion as usize);
+        // Volver a elegir lo mismo no toca el fichero (ni pierde el foco).
+        let actual = {
+            let c = self.config.borrow();
+            self.propio(&c.crudo_de(source), a)
+        };
+        if actual == nuevo {
+            return;
+        }
         {
             let mut c = self.config.borrow_mut();
-            match valor(a.clase, opcion as usize) {
+            match nuevo {
                 None => c.olvidar(source, a.nombre),
                 // El valor va con el tipo del campo, no con el de la opción:
                 // un interruptor espera booleano y el resto, número.
@@ -646,7 +682,9 @@ impl State {
     fn aplicar_fuente(&self) {
         let a = self.ajustes();
         let app = self.app();
-        app.set_prefer_h264(a.prefer_h264.unwrap_or(true));
+        // El interruptor del panel es el ajuste general: aquí se pone el que
+        // vale para esta fuente, que es el que lee la descarga.
+        app.set_h264_efectivo(a.prefer_h264.unwrap_or(true));
         // El modo va por `apply_performance`, que además repinta.
         self.apply_performance(false);
     }
@@ -4230,6 +4268,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     watch_pointer(&app);
     app.on_performance_changed(|m| with_state(|st| st.set_performance(m)));
+    // El interruptor del panel es el ajuste general: se guarda, y la pestaña
+    // se repinta porque el valor heredado de esa fila cambia.
+    app.on_h264_changed(|on| {
+        with_state(|st| {
+            st.config.borrow_mut().prefer_h264 = on;
+            st.config.borrow().save();
+            st.refrescar_fuente();
+            st.aplicar_fuente();
+        })
+    });
     app.on_language_changed(|i| with_state(|st| st.set_language(i)));
     app.on_seek_hover(|t| with_state(|st| st.seek_hover(t)));
     app.on_side_section_selected(|i| with_state(|st| st.side_section_selected(i)));
@@ -4304,10 +4352,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 })
                 .flatten();
             st.config.borrow_mut().embed_subs = subtitles.is_some();
+            st.refrescar_fuente();
             st.start_download(DownloadRequest::Video {
                 max_height,
                 container,
-                prefer_h264: app.get_prefer_h264() && container == Container::Mp4,
+                prefer_h264: app.get_h264_efectivo() && container == Container::Mp4,
                 subtitles,
                 metadata: app.get_embed_meta(),
             });
@@ -4569,6 +4618,17 @@ mod pruebas_ajustes {
             let n = opciones(clase).len();
             for i in 0..n {
                 assert_eq!(opcion(clase, valor(clase, i)), (i as i32, false), "{i}");
+            }
+        }
+    }
+
+    /// Toda opción listada tiene valor: la de sobra, si la hay, cae en el
+    /// guardia de `fuente_cambiada` sin tocar nada.
+    #[test]
+    fn toda_opcion_listada_tiene_valor() {
+        for clase in [Clase::SiNo, Clase::Modo, Clase::Altura] {
+            for i in 1..opciones(clase).len() {
+                assert!(valor(clase, i).is_some(), "opción {i} sin valor");
             }
         }
     }

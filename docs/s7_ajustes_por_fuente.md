@@ -20,12 +20,22 @@ Al cargar la configuración se descartan los campos que ya dicen lo mismo que el
 ajuste general (`Sources::normalizar`), para que una migración vieja —o un
 valor copiado a mano— no deje la fuente atada sin motivo.
 
+Esa limpieza se hace **una sola vez** y queda anotada en el fichero
+(`herencia_normalizada`). Al hacerla en cada arranque se perdía lo que uno
+hubiera fijado justo al valor del general: se soltaba, el general cambiaba y el
+valor ya no volvía. Un fichero nuevo puede no traer `sources` por no tener nada
+fijado, así que la migración de campos planos también mira esa marca: si no,
+volvería a copiar el ajuste general en la fuente.
+
 ## Qué se aplica y cuándo
 
 - El **modo de dibujo** se aplica en caliente: `aplicar_fuente` llama a
   `apply_performance` con el valor ya resuelto.
 - **H.264 y altura máxima** entran por las propiedades de la aplicación, que es
-  de donde leen la reproducción y la descarga.
+  de donde leen la reproducción y la descarga. El interruptor del panel sigue
+  siendo el ajuste general: lo que la fuente fija va a `h264-efectivo`, que es
+  lo que lee la descarga, para que aplicar una fuente no cambie el general.
+  La altura entra al componer la lista de calidades del vídeo siguiente.
 - El **antibloqueo** lo resuelve `State::antibot` y viaja en las herramientas
   de cada llamada (`tools_de_fuente`): apagado en la fuente, la descarga va sin
   los ficheros del navegador aunque el ajuste general los tenga.
@@ -60,3 +70,7 @@ la ventana y la última fila se alcanza desplazando dentro de la sección.
 - Cambiar el ajuste general no toca a una fuente que lo tenga fijado: es lo que
   se quiere, pero el interruptor general puede parecer que «no hace nada». Lo
   dice la línea de estado de cada fila.
+- La calidad elegida en la descarga sigue escribiéndose en el ajuste general,
+  también cuando la fuente tiene una altura fijada.
+- Sólo hay una fuente abierta; `cambiar_fuente` ya deja el repintado hecho para
+  cuando haya más.

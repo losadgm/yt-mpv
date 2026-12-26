@@ -373,11 +373,15 @@ export component AppWindow inherits Window {
     callback antibot-accept();
     in-out property <SubtitleStyle> subtitle-style;
     callback subtitle-style-changed();
+    callback h264-changed(bool);
     callback subtitle-style-reset();
     // Ajustes de la fuente abierta: plegados y sólo si la fuente los admite.
     in-out property <bool> source-open;
     in property <[SourceRow]> source-rows;
     in property <bool> source-available;
+    // H.264 tal como queda tras la fuente abierta; el interruptor del panel
+    // enseña el general.
+    in-out property <bool> h264-efectivo;
     callback source-chosen(int, int);
     public function open-subtitle-menu() { player.open-subtitles(); }
 
@@ -1185,6 +1189,7 @@ export component AppWindow inherits Window {
                     containers: root.containers;
                     video-container <=> root.video-container;
                     prefer-h264 <=> root.prefer-h264;
+                    h264-changed(v) => { root.h264-changed(v); }
                     dl-subtitles: root.dl-subtitles;
                     dl-subtitle-index <=> root.dl-subtitle-index;
                     save-subtitles => { root.save-subtitles(); }

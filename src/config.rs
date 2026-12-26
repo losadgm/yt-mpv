@@ -57,6 +57,9 @@ pub struct Config {
     pub ytdlp_cache: Option<(PathBuf, u64, String)>,
     /// Última comprobación automática de actualizaciones de yt-dlp (Unix, s).
     pub ytdlp_checked: i64,
+    /// Ya se soltaron los campos que sólo repetían el ajuste general, así que
+    /// no hay que volver a hacerlo en cada arranque.
+    pub herencia_normalizada: bool,
     /// Campos de nivel superior que esta compilación no conoce: se conservan
     /// tal cual al guardar.
     extra: serde_json::Map<String, serde_json::Value>,
@@ -135,22 +138,9 @@ impl Sources {
     /// copiado todo y cambiar el ajuste general no serviría de nada.
     fn normalizar(&mut self, general: &SourceCfg) {
         for rec in self.guardados.values_mut() {
-            if rec.antibot == general.antibot {
-                rec.antibot = None;
-            }
-            if rec.performance == general.performance {
-                rec.performance = None;
-            }
-            if rec.prefer_h264 == general.prefer_h264 {
-                rec.prefer_h264 = None;
-            }
-            if rec.embed_subs == general.embed_subs {
-                rec.embed_subs = None;
-            }
-            if rec.video_max_height == general.video_max_height {
-                rec.video_max_height = None;
-            }
+            rec.soltar_iguales(general);
         }
+        self.guardados.retain(|_, r| !r.es_vacia());
     }
 
     /// Mete (o sobrescribe) los ajustes de una fuente ya construidos.
@@ -176,8 +166,8 @@ impl Sources {
     }
 }
 
-/// Ajustes de UNA fuente. Todo campo es `Option`: el valor que falta se toma
-/// de los valores por omisión de la fuente, y cada fuente los fija.
+/// Ajustes de UNA fuente. Todo campo es `Option`: el valor que falta se hereda
+/// del ajuste general, y cada fuente fija sólo lo que quiere cambiar.
 ///
 /// Tolerante al valor mal tipado: el campo roto cae a su valor por omisión en
 /// vez de tirar el config entero. Para eso se deserializa por un mapa de
@@ -228,15 +218,26 @@ fn rellenar(mut self, d: &SourceCfg) -> SourceCfg {
 fn crudo(&self, nombre: &str) -> Option<serde_json::Value> {
                 match nombre {
                     $(
-                        stringify!($campo) => match serde_json::to_value(&self.$campo) {
-                            // Un `None` no es un valor: quien pregunte por él
-                            // tiene que ver que no está.
-                            Ok(serde_json::Value::Null) | Err(_) => None,
-                            Ok(v) => Some(v),
-                        },
+                        // Un `None` de fuera no es un valor: quien pregunte
+                        // por él tiene que ver que no está. Un `Some(None)`
+                        // sí lo es (queda como `null`).
+                        stringify!($campo) => self
+                            .$campo
+                            .as_ref()
+                            .and_then(|v| serde_json::to_value(v).ok()),
                     )*
                     _ => None,
                 }
+            }
+
+            /// Suelta los campos que ya dicen lo mismo que el general.
+            fn soltar_iguales(&mut self, g: &SourceCfg) {
+                $( if self.$campo == g.$campo { self.$campo = None; } )*
+            }
+
+            /// ¿No fija nada?
+            fn es_vacia(&self) -> bool {
+                true $( && self.$campo.is_none() )*
             }
 
             /// Deja el campo sin valor propio, por su nombre.
@@ -247,18 +248,20 @@ fn crudo(&self, nombre: &str) -> Option<serde_json::Value> {
                 }
             }
 
-            /// Mete un valor JSON en el campo de ese nombre; mal tipado, lo
-            /// deja como estaba.
-            pub(crate) fn meter(&mut self, nombre: &str, v: serde_json::Value) {
+            /// Mete un valor JSON en el campo de ese nombre. Mal tipado no
+            /// toca nada y devuelve `false`.
+            pub(crate) fn meter(&mut self, nombre: &str, v: serde_json::Value) -> bool {
                 match nombre {
                     $(
-                        stringify!($campo) => {
-                            if let Ok(ok) = serde_json::from_value(v) {
+                        stringify!($campo) => match serde_json::from_value(v) {
+                            Ok(ok) => {
                                 self.$campo = Some(ok);
+                                true
                             }
-                        }
+                            Err(_) => false,
+                        },
                     )*
-                    _ => {}
+                    _ => false,
                 }
             }
 
@@ -467,6 +470,7 @@ impl Default for Config {
             account_browser: None,
             ytdlp_cache: None,
             ytdlp_checked: 0,
+            herencia_normalizada: false,
             sources: Sources::default(),
             extra: serde_json::Map::new(),
         }
@@ -499,15 +503,37 @@ impl Config {
         self.crudo_de(source).rellenar(&base)
     }
 
-    /// Quita el ajuste propio de un campo, para volver a heredarlo.
+    /// Quita el ajuste propio de un campo, para volver a heredarlo. No crea
+    /// registro para borrar, y el que se queda sin campos desaparece.
     pub fn olvidar(&mut self, source: SourceId, nombre: &str) {
-        self.sources.get_mut(source).limpiar(nombre);
+        let clave = source.key();
+        let Some(rec) = self.sources.guardados.get_mut(clave) else {
+            return;
+        };
+        rec.limpiar(nombre);
+        if rec.es_vacia() {
+            self.sources.guardados.remove(clave);
+        }
     }
 
     pub fn load() -> Self {
-        let mut c: Self = util::load_json(&path());
-        let general = SourceCfg::del_alma(&c, SourceId::V1);
-        c.sources.normalizar(&general);
+        let texto = std::fs::read_to_string(path()).unwrap_or_default();
+        Self::de_texto(&texto)
+    }
+
+    /// Carga desde el texto del fichero. La limpieza de la herencia se hace
+    /// **una vez** y queda anotada: si se repitiera en cada arranque, un valor
+    /// fijado que coincidiera con el general se soltaría al reiniciar.
+    fn de_texto(texto: &str) -> Self {
+        let mut c: Self = serde_json::from_str(texto).unwrap_or_default();
+        if !c.herencia_normalizada {
+            let general = SourceCfg::del_alma(&c, SourceId::V1);
+            c.sources.normalizar(&general);
+            c.herencia_normalizada = true;
+            // Se deja anotado ya: si no, mientras no se guarde por otra cosa,
+            // el arranque siguiente volvería a limpiar.
+            c.save();
+        }
         c
     }
 
@@ -703,7 +729,10 @@ macro_rules! serde_config {
                 // Sólo un fichero de antes de la migración trae los campos
                 // planos sin `sources`: a partir del primer guardado cada uno
                 // ya vive donde le toca y migrar otra vez añadiría copias.
-                if !m.contains_key("sources") {
+                // Sólo un fichero de antes de la migración. Uno nuevo puede no
+                // traer `sources` (no hay nada fijado) y migrar otra vez
+                // volvería a copiar el ajuste general en la fuente.
+                if !m.contains_key("sources") && !c.herencia_normalizada {
                     c.migrar(m);
                 }
                 c.extra = arriba;
@@ -788,6 +817,7 @@ campos_config!(
     account_browser,
     ytdlp_cache,
     ytdlp_checked,
+    herencia_normalizada,
 );
 
 serde_config!(
@@ -822,6 +852,7 @@ serde_config!(
     account_browser,
     ytdlp_cache,
     ytdlp_checked,
+    herencia_normalizada,
 );
 
 #[cfg(test)]
@@ -893,6 +924,75 @@ mod pruebas_fuente {
         let crudo = c.crudo_de(SourceId::V1);
         assert_eq!(crudo.video_max_height, None);
         assert_eq!(crudo.prefer_h264, Some(true));
+    }
+
+    /// Un valor fijado que coincide con el general aguanta el reinicio: la
+    /// limpieza es de una vez, no de cada arranque.
+    #[test]
+    fn lo_fijado_aguanta_el_reinicio() {
+        let mut c = Config {
+            video_max_height: 720,
+            ..Config::default()
+        };
+        c.sources
+            .get_mut(SourceId::V1)
+            .meter("video_max_height", 720.into());
+        c.herencia_normalizada = true;
+        let texto = serde_json::to_string(&c).unwrap();
+        let vuelta = Config::de_texto(&texto);
+        assert_eq!(vuelta.crudo_de(SourceId::V1).video_max_height, Some(720));
+    }
+
+    /// Un fichero de antes de la limpieza se limpia al cargarlo, y sólo esa vez.
+    #[test]
+    fn la_limpieza_es_de_una_vez() {
+        let mut c = Config::default();
+        c.sources
+            .get_mut(SourceId::V1)
+            .meter("antibot", false.into());
+        let texto = serde_json::to_string(&c).unwrap();
+        let primera = Config::de_texto(&texto);
+        assert_eq!(primera.crudo_de(SourceId::V1).antibot, None);
+        let otra = Config::de_texto(&serde_json::to_string(&primera).unwrap());
+        assert_eq!(otra.crudo_de(SourceId::V1).antibot, None);
+        assert!(otra.herencia_normalizada);
+    }
+
+    /// Olvidar el último campo del registro lo tira, en vez de dejar `{}`.
+    #[test]
+    fn el_registro_vacio_desaparece() {
+        let mut c = Config::default();
+        c.sources
+            .get_mut(SourceId::V1)
+            .meter("antibot", true.into());
+        c.olvidar(SourceId::V1, "antibot");
+        assert!(c.sources.guardados().get("v1").is_none());
+    }
+
+    /// Olvidar en una fuente sin registro no crea uno.
+    #[test]
+    fn olvidar_no_crea_registro() {
+        let mut c = Config::default();
+        c.olvidar(SourceId::V1, "antibot");
+        assert!(c.sources.guardados().is_empty());
+    }
+
+    /// `meter` dice si entró.
+    #[test]
+    fn meter_calla_cuando_no_entra() {
+        let mut c = Config::default();
+        assert!(c
+            .sources
+            .get_mut(SourceId::V1)
+            .meter("antibot", true.into()));
+        assert!(!c
+            .sources
+            .get_mut(SourceId::V1)
+            .meter("antibot", "sí".into()));
+        assert!(!c
+            .sources
+            .get_mut(SourceId::V1)
+            .meter("inventado", true.into()));
     }
 
     /// La sección sobrevive a guardar y volver a cargar.
