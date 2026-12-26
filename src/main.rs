@@ -449,6 +449,229 @@ fn safe_component(s: &str) -> String {
     }
 }
 
+/// Un ajuste que se puede fijar por fuente. La primera opción de cada uno es
+/// siempre «heredado», que quita el valor propio.
+#[derive(Clone, Copy, PartialEq)]
+enum Clase {
+    SiNo,
+    Modo,
+    Altura,
+}
+
+struct Ajuste {
+    nombre: &'static str,
+    clase: Clase,
+}
+
+/// El nombre que se lee en el panel. Va con `t!` para que el extractor de
+/// traducciones lo vea (un literal suelto no llegar a los catálogos).
+fn etiqueta(a: &Ajuste) -> &'static str {
+    match a.nombre {
+        "antibot" => t!("Protección contra bloqueos"),
+        "performance" => t!("Modo de dibujo"),
+        "prefer_h264" => t!("Preferir H.264"),
+        "embed_subs" => t!("Incrustar subtítulos al descargar"),
+        "video_max_height" => t!("Altura máxima"),
+        _ => "",
+    }
+}
+
+/// Los que salen en el panel, en orden. El nombre es el del campo en la
+/// configuración: si no coincide, no guarda.
+const AJUSTES: &[Ajuste] = &[
+    Ajuste {
+        nombre: "antibot",
+        clase: Clase::SiNo,
+    },
+    Ajuste {
+        nombre: "performance",
+        clase: Clase::Modo,
+    },
+    Ajuste {
+        nombre: "prefer_h264",
+        clase: Clase::SiNo,
+    },
+    Ajuste {
+        nombre: "embed_subs",
+        clase: Clase::SiNo,
+    },
+    Ajuste {
+        nombre: "video_max_height",
+        clase: Clase::Altura,
+    },
+];
+
+/// Alturas que se ofrecen tal cual; cualquier otra se añade a la lista.
+const ALTURAS: [u32; 4] = [720, 1080, 1440, 2160];
+
+/// Las opciones de un ajuste, con «heredado» delante.
+fn opciones(clase: Clase) -> Vec<String> {
+    let mut v = vec![t!("Heredado del ajuste general").to_string()];
+    match clase {
+        Clase::SiNo => v.extend([t!("Sí").to_string(), t!("No").to_string()]),
+        Clase::Modo => v.extend([
+            t!("Calidad").to_string(),
+            t!("Automático").to_string(),
+            t!("Ligero").to_string(),
+        ]),
+        Clase::Altura => v.extend(ALTURAS.iter().map(|h| format!("{h}p"))),
+    }
+    v
+}
+
+/// El valor que corresponde a una opción. `None` es heredar.
+fn valor(clase: Clase, opcion: usize) -> Option<i64> {
+    match (clase, opcion) {
+        (_, 0) => None,
+        (Clase::SiNo, 1) => Some(1),
+        (Clase::SiNo, _) => Some(0),
+        (Clase::Modo, 1) => Some(1),
+        (Clase::Modo, 2) => Some(0),
+        (Clase::Modo, _) => Some(2),
+        (Clase::Altura, i) => Some(ALTURAS[i - 1] as i64),
+    }
+}
+
+/// Qué opción está elegida. `fuera` cuando el valor guardado no está en la
+/// lista (p. ej. una altura puesta a mano).
+fn opcion(clase: Clase, actual: Option<i64>) -> (i32, bool) {
+    let Some(v) = actual else { return (0, false) };
+    let i = match clase {
+        Clase::SiNo => (v != 0).then_some(1).or(Some(2)),
+        Clase::Modo => match v {
+            1 => Some(1),
+            0 => Some(2),
+            2 => Some(3),
+            _ => None,
+        },
+        Clase::Altura => u32::try_from(v)
+            .ok()
+            .and_then(|v| ALTURAS.iter().position(|h| *h == v))
+            .map(|p| p + 1),
+    };
+    i.map_or((0, true), |i| (i as i32, false))
+}
+
+impl State {
+    /// Lo que la fuente fija de ese campo, sin resolver.
+    fn propio(&self, cfg: &crate::config::SourceCfg, a: &Ajuste) -> Option<i64> {
+        let c = cfg;
+        match a.nombre {
+            "antibot" => c.antibot.map(i64::from),
+            "performance" => c.performance.map(i64::from),
+            "prefer_h264" => c.prefer_h264.map(i64::from),
+            "embed_subs" => c.embed_subs.map(i64::from),
+            "video_max_height" => c.video_max_height.map(i64::from),
+            _ => None,
+        }
+    }
+
+    /// Lo que vale el campo ya resuelto contra el ajuste general.
+    fn efectivo(&self, cfg: &crate::config::SourceCfg, a: &Ajuste) -> i64 {
+        self.propio(cfg, a).unwrap_or(0)
+    }
+
+    /// Vuelve a pintar la sección con lo que hay guardado.
+    fn refrescar_fuente(&self) {
+        let app = self.app();
+        let source = self.source.get();
+        let (crudo, resuelto) = {
+            let c = self.config.borrow();
+            (c.crudo_de(source), c.resueltos(source))
+        };
+        let mut filas: Vec<SourceRow> = Vec::with_capacity(AJUSTES.len());
+        for (indice, a) in AJUSTES.iter().enumerate() {
+            let propio = self.propio(&crudo, a);
+            let (mut current, fuera) = opcion(a.clase, propio);
+            let mut opciones: Vec<slint::SharedString> =
+                opciones(a.clase).into_iter().map(Into::into).collect();
+            let efectivo = self.efectivo(&resuelto, a);
+            if fuera {
+                // Un valor que no está en la lista se añade, para no perderlo.
+                opciones.push(match a.clase {
+                    Clase::Altura => format!("{efectivo}p").into(),
+                    _ => efectivo.to_string().into(),
+                });
+                current = opciones.len() as i32 - 1;
+            }
+            let estado: String = if propio.is_some() {
+                t!("Propio de esta fuente").to_string()
+            } else {
+                t!("Heredado: {}", texto_valor(a.clase, efectivo))
+            };
+            filas.push(SourceRow {
+                indice: indice as i32,
+                texto: etiqueta(a).into(),
+                opciones: ModelRc::from(Rc::new(VecModel::from(opciones))),
+                current,
+                estado: estado.into(),
+                propio: propio.is_some(),
+            });
+        }
+        app.set_source_rows(ModelRc::from(Rc::new(VecModel::from(filas))));
+        app.set_source_available(true);
+    }
+
+    /// Fija o vuelve a heredar un ajuste de la fuente abierta.
+    fn fuente_cambiada(&self, indice: i32, opcion: i32) {
+        let Some(a) = usize::try_from(indice).ok().and_then(|i| AJUSTES.get(i)) else {
+            return;
+        };
+        if opcion < 0 {
+            return;
+        }
+        let source = self.source.get();
+        {
+            let mut c = self.config.borrow_mut();
+            match valor(a.clase, opcion as usize) {
+                None => c.olvidar(source, a.nombre),
+                // El valor va con el tipo del campo, no con el de la opción:
+                // un interruptor espera booleano y el resto, número.
+                Some(v) => {
+                    let json = if a.clase == Clase::SiNo {
+                        serde_json::Value::Bool(v != 0)
+                    } else {
+                        serde_json::Value::from(v)
+                    };
+                    c.sources.get_mut(source).meter(a.nombre, json);
+                }
+            }
+            c.save();
+        }
+        self.refrescar_fuente();
+        self.aplicar_fuente();
+    }
+
+    /// Lleva a la aplicación y al reproductor lo que la fuente tiene puesto.
+    fn aplicar_fuente(&self) {
+        let a = self.ajustes();
+        let app = self.app();
+        app.set_prefer_h264(a.prefer_h264.unwrap_or(true));
+        // El modo va por `apply_performance`, que además repinta.
+        self.apply_performance(false);
+    }
+}
+
+/// Cómo se lee un valor en el texto de estado.
+fn texto_valor(clase: Clase, v: i64) -> String {
+    match clase {
+        Clase::SiNo => {
+            if v != 0 {
+                t!("sí").to_string()
+            } else {
+                t!("no").to_string()
+            }
+        }
+        Clase::Modo => match v {
+            1 => t!("calidad").to_string(),
+            2 => t!("ligero").to_string(),
+            _ => t!("automático").to_string(),
+        },
+        Clase::Altura if v <= 0 => t!("la mejor disponible").to_string(),
+        Clase::Altura => format!("{v}p"),
+    }
+}
+
 impl State {
     fn app(&self) -> AppWindow {
         self.app.upgrade().expect("ventana destruida")
@@ -621,7 +844,7 @@ impl State {
                 .filter(|_| !short && !live)
                 .and_then(|id| {
                     progress::resume(&crate::ids::ContentId {
-                        source: crate::ids::SourceId::default(),
+                        source: crate::ids::SourceId::ALL[0],
                         id,
                     })
                 })
@@ -709,7 +932,7 @@ impl State {
         {
             progress::note(
                 &crate::ids::ContentId {
-                    source: crate::ids::SourceId::default(),
+                    source: crate::ids::SourceId::ALL[0],
                     id,
                 },
                 app.get_position() as f64,
@@ -768,7 +991,7 @@ impl State {
         // «sub-langs=none»: los subtítulos los añade la app al elegirlos (el
         // hook de mpv cargaría todas las pistas del vídeo).
         let mut raw = format!("sub-langs=none,format-sort={sort}");
-        for (name, value) in self.tools.borrow().mode_options(self.play_mode.get()) {
+        for (name, value) in self.tools_de_fuente().mode_options(self.play_mode.get()) {
             raw.push_str(&format!(",{name}={value}"));
         }
         let _ = self.mpv.set_property_string("ytdl-raw-options", &raw);
@@ -980,11 +1203,7 @@ impl State {
     fn stream_source(&self, url: &str, f: &ytdlp::Format) -> stream::Source {
         let link = f.url.clone().unwrap_or_default();
         let clen = util::url_param(&link, "clen").and_then(|c| c.parse().ok());
-        let (tools, url, id) = (
-            self.tools.borrow().clone(),
-            url.to_string(),
-            f.format_id.clone(),
-        );
+        let (tools, url, id) = (self.tools_de_fuente(), url.to_string(), f.format_id.clone());
         stream::Source {
             headers: f
                 .http_headers
@@ -1206,7 +1425,7 @@ impl State {
             find(false).or_else(|| find(true))
         };
         let mut player_pick = find(&pref);
-        let dl_pick = if self.config.borrow().embed_subs {
+        let dl_pick = if self.ajustes().embed_subs.unwrap_or(true) {
             find(&pref)
                 .or_else(|| find(self.src().ui_language()))
                 .or_else(|| (!tracks.is_empty()).then_some(0))
@@ -1940,7 +2159,7 @@ impl State {
             return;
         }
 
-        let tools = self.tools.borrow().clone();
+        let tools = self.tools_de_fuente();
         let url = url.to_string();
         let url_for_play = url.clone();
         background(
@@ -1965,7 +2184,7 @@ impl State {
                             st.resume_at
                                 .set(ytdlp::youtube_id(&url_for_play).and_then(|id| {
                                     progress::resume(&crate::ids::ContentId {
-                                        source: crate::ids::SourceId::default(),
+                                        source: crate::ids::SourceId::ALL[0],
                                         id,
                                     })
                                 }));
@@ -2072,7 +2291,7 @@ impl State {
             labels.push(ytdlp::quality_label(*h, *fps).into());
             hs.push(Some(*h));
         }
-        let pref = self.config.borrow().video_max_height;
+        let pref = self.ajustes().video_max_height.unwrap_or(0);
         let sel = if pref == 0 {
             0
         } else {
@@ -2270,7 +2489,7 @@ impl State {
         // plano. yt-dlp se lanza después desde el hilo de la interfaz porque
         // termina con el hilo que lo lanza (PR_SET_PDEATHSIG).
         if mode == Mode::Account {
-            let tools = self.tools.borrow().clone();
+            let tools = self.tools_de_fuente();
             background(
                 move || tools.session_bearer(mode),
                 move |st, bearer| st.launch_download(id, mode, bearer),
@@ -2310,7 +2529,7 @@ impl State {
         // Limita las actualizaciones de progreso a ~8 por segundo.
         let last = Mutex::new(None::<Instant>);
         let result = ytdlp::spawn_download(
-            &self.tools.borrow(),
+            &self.tools_de_fuente(),
             mode,
             bearer,
             &req,
@@ -2562,7 +2781,7 @@ impl State {
     // --- Herramientas -------------------------------------------------------
 
     fn apply_tools(&self) {
-        let tools = self.tools.borrow().clone();
+        let tools = self.tools_de_fuente();
         let app = self.app();
         app.set_ytdlp_ok(tools.ytdlp.is_some());
         app.set_ytdlp_outdated(tools.ytdlp_outdated.clone().unwrap_or_default().into());
@@ -2788,9 +3007,31 @@ impl State {
 
     /// Modo ligero: elegido en el menú o, en automático, porque no hay
     /// aceleración gráfica o el equipo ha ido perdiendo fotogramas.
+    /// Lo que la fuente fija, ya resuelto contra los ajustes generales.
+    fn ajustes(&self) -> crate::config::SourceCfg {
+        self.config.borrow().resueltos(self.source.get())
+    }
+
+    /// ¿Se protege esta fuente contra los bloqueos? Hace falta además tener
+    /// las herramientas descargadas.
+    fn antibot(&self) -> bool {
+        self.ajustes().antibot.unwrap_or(true) && self.tools.borrow().antibot.is_some()
+    }
+
+    /// Las herramientas tal y como las ve esta fuente: sin el antibloqueo si
+    /// la fuente lo tiene apagado.
+    fn tools_de_fuente(&self) -> ytdlp::Tools {
+        let t = self.tools.borrow().clone();
+        if self.antibot() {
+            t
+        } else {
+            ytdlp::Tools { antibot: None, ..t }
+        }
+    }
+
     fn light(&self) -> bool {
         let c = self.config.borrow();
-        match c.performance {
+        match self.ajustes().performance.unwrap_or(0) {
             1 => false,
             2 => true,
             _ => {
@@ -2804,7 +3045,7 @@ impl State {
     /// ligero elegido a mano), sí. Que el equipo pierda fotogramas del vídeo
     /// no cuenta: las vistas previas son imágenes pequeñas.
     fn costly_redraw(&self) -> bool {
-        match self.config.borrow().performance {
+        match self.ajustes().performance.unwrap_or(0) {
             1 => false,
             2 => true,
             _ => video::SOFTWARE_GL.load(std::sync::atomic::Ordering::Relaxed),
@@ -2828,7 +3069,7 @@ impl State {
         }
         let app = self.app();
         app.set_light_active(light);
-        app.set_performance(self.config.borrow().performance);
+        app.set_performance(self.ajustes().performance.unwrap_or(0));
         let url = self.current_url.borrow().clone();
         if let Some(url) =
             url.filter(|_| reload && app.get_has_media() && !self.awaiting_info.get())
@@ -2876,6 +3117,8 @@ impl State {
         }
         self.config.borrow().save();
         self.apply_performance(was != self.light());
+        // Lo heredado se lee de aquí: al cambiarlo hay que repintar el estado.
+        self.refrescar_fuente();
     }
 
     /// Devuelve al sistema, pasado un momento, la memoria que ha quedado libre
@@ -3633,7 +3876,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|k| crate::ids::SourceId::from_key(&k))
         .unwrap_or_default();
     #[cfg(not(debug_assertions))]
-    let fuente_inicial = crate::ids::SourceId::default();
+    let fuente_inicial = crate::ids::SourceId::ALL[0];
     let state = Rc::new(State {
         app: app.as_weak(),
         mpv: mpv.clone(),
@@ -3727,6 +3970,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     app.set_volume(config.volume as f32);
     app.set_video_container(config.video_container.clamp(0, 2));
     app.set_prefer_h264(config.prefer_h264);
+    state.refrescar_fuente();
+    state.aplicar_fuente();
     app.set_embed_meta(config.embed_meta);
     app.set_audio_quality(
         config
@@ -3842,7 +4087,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     app.on_url_edited(|text| {
         dbg_log(&format!("editado: {text}"));
         // Adaptador estático: un `fn` de la interfaz puede capturarlo.
-        let fuente = crate::source::reg::get(crate::ids::SourceId::default());
+        let fuente = crate::source::reg::get(crate::ids::SourceId::ALL[0]);
         with_state(|st| {
             let Some(url) = ytdlp::normalize_url(&text) else {
                 st.autoload.stop();
@@ -3924,8 +4169,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if !on {
                 st.disable_antibot()
             }
+            st.refrescar_fuente();
         })
     });
+    app.on_source_chosen(|i, o| with_state(|st| st.fuente_cambiada(i, o)));
     app.on_subtitle_style_reset(|| {
         with_state(|st| {
             st.config.borrow_mut().subtitle_style = config::SubStyle::default();
@@ -4309,4 +4556,56 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .spawn()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod pruebas_ajustes {
+    use super::*;
+
+    /// Cada opción se lee como lo que es: ida y vuelta, con el valor propio.
+    #[test]
+    fn las_opciones_van_y_vuelven() {
+        for clase in [Clase::SiNo, Clase::Modo, Clase::Altura] {
+            let n = opciones(clase).len();
+            for i in 0..n {
+                assert_eq!(opcion(clase, valor(clase, i)), (i as i32, false), "{i}");
+            }
+        }
+    }
+
+    /// Un valor que no está en la lista se marca fuera y se añade a las
+    /// opciones para no perderlo.
+    #[test]
+    fn lo_que_no_esta_en_la_lista_se_marca() {
+        assert_eq!(opcion(Clase::Altura, Some(900)), (0, true));
+        assert_eq!(opcion(Clase::Modo, Some(9)), (0, true));
+        assert_eq!(opcion(Clase::Altura, None), (0, false));
+    }
+
+    /// Cada ajuste tiene su campo en la configuración: si el nombre no
+    /// existe, guardar no haría nada.
+    #[test]
+    fn los_nombres_son_campos_de_verdad() {
+        let mut c = Config::default();
+        for a in AJUSTES {
+            // Mismo criterio que la pestaña: booleano en los interruptores.
+            let json = match a.clase {
+                Clase::SiNo => serde_json::Value::Bool(true),
+                _ => serde_json::Value::from(1),
+            };
+            c.sources
+                .get_mut(crate::ids::SourceId::ALL[0])
+                .meter(a.nombre, json);
+            let r = c.crudo_de(crate::ids::SourceId::ALL[0]);
+            let puesto = match a.nombre {
+                "antibot" => r.antibot.is_some(),
+                "performance" => r.performance.is_some(),
+                "prefer_h264" => r.prefer_h264.is_some(),
+                "embed_subs" => r.embed_subs.is_some(),
+                "video_max_height" => r.video_max_height.is_some(),
+                otro => panic!("campo sin comprobar: {otro}"),
+            };
+            assert!(puesto, "{}", a.nombre);
+        }
+    }
 }

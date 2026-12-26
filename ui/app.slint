@@ -1,6 +1,6 @@
-import { Palette } from "std-widgets.slint";
+import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
-import { Button, ButtonKind, Entry, Icon, Spinner, Separator, Switch, Popover, Avatar, TabItem, ToggleGroup, ScrollKeys, ScrollArea, PanelGrip, Chapter } from "widgets.slint";
+import { Button, ButtonKind, Entry, Icon, Spinner, Separator, Switch, Popover, Avatar, TabItem, ToggleGroup, DropDown, ScrollKeys, ScrollArea, PanelGrip, Chapter } from "widgets.slint";
 import { PlayerView, SeekFrame } from "player.slint";
 import { SidePanel, FormatRow, DownloadItem } from "panel.slint";
 import { BrowseView, MiniPlayer, Card } from "browse.slint";
@@ -9,6 +9,17 @@ import { SubtitleStyle, SubtitleStyleDialog } from "subtitles.slint";
 import { Sidebar, SideChannel } from "sidebar.slint";
 
 export { Theme, Icons, FormatRow, DownloadItem, Card, TabItem, Chapter, SubtitleStyle, SeekFrame }
+
+// Una fila de los ajustes por fuente: el nombre y las opciones, con la
+// primera para volver a heredar el ajuste general.
+export struct SourceRow {
+    indice: int,
+    texto: string,
+    opciones: [string],
+    current: int,
+    estado: string,
+    propio: bool,
+}
 
 component MenuRow inherits Rectangle {
     in property <string> text;
@@ -363,6 +374,11 @@ export component AppWindow inherits Window {
     in-out property <SubtitleStyle> subtitle-style;
     callback subtitle-style-changed();
     callback subtitle-style-reset();
+    // Ajustes de la fuente abierta: plegados y sólo si la fuente los admite.
+    in-out property <bool> source-open;
+    in property <[SourceRow]> source-rows;
+    in property <bool> source-available;
+    callback source-chosen(int, int);
     public function open-subtitle-menu() { player.open-subtitles(); }
 
     public function show-toast(text: string) {
@@ -841,6 +857,73 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                     }
+                                }
+                            }
+                            if root.source-available: Rectangle {
+                                height: max(36px, cabecera.preferred-height + 12px);
+                                border-radius: 6px;
+                                background: cabecera-ta.has-hover ? Theme.flat-hover : #ffffff00;
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Icon { source: Icons.display; color: Theme.window-fg; }
+                                    }
+                                    cabecera := Text {
+                                        text: @tr("Ajustes de esta fuente");
+                                        color: Theme.window-fg;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: root.source-open ? "▾" : "▸";
+                                        color: Theme.dim-fg;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                cabecera-ta := TouchArea { clicked => { root.source-open = !root.source-open; } }
+                            }
+                            if root.source-available && root.source-open: VerticalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                padding-bottom: 6px;
+                                spacing: 4px;
+                                // Las filas van en su propia ventana de scroll:
+                                // plegadas no estorban y abiertas no estiran
+                                // el menú más allá de la pantalla.
+                                Rectangle {
+                                    height: min(210px, lista.preferred-height);
+                                    ScrollView {
+                                        lista := VerticalLayout {
+                                            spacing: 4px;
+                                            for fila in root.source-rows: VerticalLayout {
+                                                spacing: 3px;
+                                                Text {
+                                                    text: fila.texto;
+                                                    color: Theme.window-fg;
+                                                    font-size: 12px;
+                                                }
+                                                DropDown {
+                                                    model: fila.opciones;
+                                                    current-index: fila.current;
+                                                    min-width: 200px;
+                                                    selected(i) => { root.source-chosen(fila.indice, i); }
+                                                }
+                                                Text {
+                                                    text: fila.estado;
+                                                    color: fila.propio ? Theme.accent : Theme.dim-fg;
+                                                    font-size: 11px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: @tr("Se aplican al abrir el siguiente vídeo; el modo de dibujo, al momento.");
+                                    color: Theme.dim-fg;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
                                 }
                             }
                             MenuRow {

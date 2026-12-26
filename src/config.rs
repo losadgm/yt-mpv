@@ -123,12 +123,34 @@ impl Sources {
         self.get(source).volume.unwrap_or(80.0)
     }
 
-    /// Para editar: crea la entrada con sus valores por omisión.
+    /// Para editar. La entrada nace **vacía**: sólo guarda lo que se toca, y
+    /// lo que falte se hereda en `resueltos`. Si naciera con los valores por
+    /// omisión, tocar un campo volvería propios todos los demás.
     pub fn get_mut(&mut self, source: SourceId) -> &mut SourceCfg {
-        let defaults = SourceCfg::defaults(source);
-        self.guardados
-            .entry(source.key().to_string())
-            .or_insert(defaults)
+        self.guardados.entry(source.key().to_string()).or_default()
+    }
+
+    /// Suelta los campos de la pestaña que ya dicen lo mismo que el ajuste
+    /// general, para que la fuente los herede. Sin esto, una migración deja
+    /// copiado todo y cambiar el ajuste general no serviría de nada.
+    fn normalizar(&mut self, general: &SourceCfg) {
+        for rec in self.guardados.values_mut() {
+            if rec.antibot == general.antibot {
+                rec.antibot = None;
+            }
+            if rec.performance == general.performance {
+                rec.performance = None;
+            }
+            if rec.prefer_h264 == general.prefer_h264 {
+                rec.prefer_h264 = None;
+            }
+            if rec.embed_subs == general.embed_subs {
+                rec.embed_subs = None;
+            }
+            if rec.video_max_height == general.video_max_height {
+                rec.video_max_height = None;
+            }
+        }
     }
 
     /// Mete (o sobrescribe) los ajustes de una fuente ya construidos.
@@ -217,9 +239,17 @@ fn crudo(&self, nombre: &str) -> Option<serde_json::Value> {
                 }
             }
 
+            /// Deja el campo sin valor propio, por su nombre.
+            fn limpiar(&mut self, nombre: &str) {
+                match nombre {
+                    $( stringify!($campo) => self.$campo = None, )*
+                    _ => {}
+                }
+            }
+
             /// Mete un valor JSON en el campo de ese nombre; mal tipado, lo
             /// deja como estaba.
-            fn meter(&mut self, nombre: &str, v: serde_json::Value) {
+            pub(crate) fn meter(&mut self, nombre: &str, v: serde_json::Value) {
                 match nombre {
                     $(
                         stringify!($campo) => {
@@ -453,8 +483,32 @@ impl Config {
     #[allow(dead_code, reason = "aún no lo llama la aplicación")]
     pub const CLAVES_RETIRADAS: &'static [&'static str] = &[];
 
+    /// Lo que fija la fuente, tal cual y **sin resolver**: un campo que falta
+    /// está en `None`, que es lo que la pestaña pinta como «heredado».
+    pub fn crudo_de(&self, source: SourceId) -> SourceCfg {
+        self.sources
+            .guardados()
+            .get(source.key())
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Los ajustes de la fuente con lo que no fija tomado de los generales.
+    pub fn resueltos(&self, source: SourceId) -> SourceCfg {
+        let base = SourceCfg::del_alma(self, source);
+        self.crudo_de(source).rellenar(&base)
+    }
+
+    /// Quita el ajuste propio de un campo, para volver a heredarlo.
+    pub fn olvidar(&mut self, source: SourceId, nombre: &str) {
+        self.sources.get_mut(source).limpiar(nombre);
+    }
+
     pub fn load() -> Self {
-        util::load_json(&path())
+        let mut c: Self = util::load_json(&path());
+        let general = SourceCfg::del_alma(&c, SourceId::V1);
+        c.sources.normalizar(&general);
+        c
     }
 
     pub fn save(&self) {
@@ -769,3 +823,92 @@ serde_config!(
     ytdlp_cache,
     ytdlp_checked,
 );
+
+#[cfg(test)]
+mod pruebas_fuente {
+    use super::*;
+
+    /// La fuente fija el antibloqueo y nada más: lo demás sale del general.
+    #[test]
+    fn lo_no_fijado_sale_del_general() {
+        let mut c = Config {
+            video_max_height: 1080,
+            ..Config::default()
+        };
+        c.sources
+            .get_mut(SourceId::V1)
+            .meter("antibot", true.into());
+        let r = c.resueltos(SourceId::V1);
+        assert_eq!(r.antibot, Some(true));
+        assert_eq!(r.video_max_height, Some(1080));
+        assert_eq!(c.crudo_de(SourceId::V1).video_max_height, None);
+    }
+
+    /// El crudo no rellena nada: es lo que la pestaña pinta como heredado.
+    #[test]
+    fn el_crudo_no_rellena() {
+        let c = Config::default();
+        assert!(c.crudo_de(SourceId::V1).antibot.is_none());
+        assert!(c.crudo_de(SourceId::V1).performance.is_none());
+    }
+
+    /// Olvidar quita sólo ese campo y deja los demás quietos.
+    #[test]
+    fn olvidar_quita_uno_solo() {
+        let mut c = Config::default();
+        c.sources
+            .get_mut(SourceId::V1)
+            .meter("antibot", true.into());
+        c.sources
+            .get_mut(SourceId::V1)
+            .meter("performance", 2.into());
+        c.olvidar(SourceId::V1, "performance");
+        let crudo = c.crudo_de(SourceId::V1);
+        assert_eq!(crudo.antibot, Some(true));
+        assert_eq!(crudo.performance, None);
+    }
+
+    /// Un valor del tipo equivocado no rompe el que había.
+    #[test]
+    fn el_tipo_equivocado_no_toca_nada() {
+        let mut c = Config::default();
+        let rec = c.sources.get_mut(SourceId::V1);
+        rec.meter("performance", 1.into());
+        rec.meter("performance", "dos".into());
+        assert_eq!(c.crudo_de(SourceId::V1).performance, Some(1));
+    }
+
+    /// Lo que dice lo mismo que el ajuste general se suelta, y lo que no, se queda.
+    #[test]
+    fn normalizar_suelta_lo_igual_al_general() {
+        let mut c = Config {
+            video_max_height: 1080,
+            ..Config::default()
+        };
+        let rec = c.sources.get_mut(SourceId::V1);
+        rec.video_max_height = Some(1080);
+        rec.prefer_h264 = Some(true);
+        let general = SourceCfg::del_alma(&c, SourceId::V1);
+        c.sources.normalizar(&general);
+        let crudo = c.crudo_de(SourceId::V1);
+        assert_eq!(crudo.video_max_height, None);
+        assert_eq!(crudo.prefer_h264, Some(true));
+    }
+
+    /// La sección sobrevive a guardar y volver a cargar.
+    #[test]
+    fn el_registro_aguanta_la_ida_y_vuelta() {
+        let mut c = Config::default();
+        c.sources
+            .get_mut(SourceId::V1)
+            .meter("prefer_h264", true.into());
+        c.sources
+            .get_mut(SourceId::V1)
+            .meter("video_max_height", 1440.into());
+        let texto = serde_json::to_string(&c).unwrap();
+        let vuelta: Config = serde_json::from_str(&texto).unwrap();
+        let crudo = vuelta.crudo_de(SourceId::V1);
+        assert_eq!(crudo.prefer_h264, Some(true));
+        assert_eq!(crudo.video_max_height, Some(1440));
+    }
+}

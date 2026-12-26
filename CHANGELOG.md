@@ -1,5 +1,15 @@
 # Novedades
 
+## 0.3.13
+
+- Ajustes por fuente: en el menú de ajustes, lo que se fija para una fuente manda
+  sobre el ajuste general y lo que no, se hereda y sigue al general. Son cinco
+  (antibloqueo, modo de dibujo, H.264, incrustar subtítulos y altura máxima), con la
+  opción de heredar delante.
+- Una fuente con valor propio deja de heredar: cambiar el ajuste general ya no la toca.
+- La protección contra bloqueos se puede apagar sólo en una fuente sin apagar la de
+  las demás.
+
 ## 0.3.12
 
 - La copia de la versión anterior se conserva hasta la actualización siguiente, en vez
